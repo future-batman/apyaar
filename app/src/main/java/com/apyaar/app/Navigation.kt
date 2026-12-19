@@ -13,10 +13,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
-import com.apyaar.castcore.cast.CastHub
+import com.apyaar.castcore.dlna.CastStatus
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,10 +41,19 @@ enum class Destination(
 @Composable
 fun ApyaarApp() {
     val navController = rememberNavController()
-    // One casting hub for the whole app, so a TV stays connected while you move between tabs.
+    // One casting hub for the whole app (it lives in ApyaarApplication), so a TV stays
+    // connected when you change tabs, rotate the phone or leave the app.
     val context = LocalContext.current
-    val castHub = remember { CastHub(context) }
-    DisposableEffect(Unit) { onDispose { castHub.destroy() } }
+    val castHub = (context.applicationContext as ApyaarApplication).castHub
+    // When casting starts, start the background service that keeps it alive.
+    LaunchedEffect(castHub) {
+        var wasBusy = false
+        snapshotFlow { castHub.active?.status }.collect { status ->
+            val busy = status == CastStatus.LOADING || status == CastStatus.PLAYING || status == CastStatus.PAUSED
+            if (busy && !wasBusy) CastService.start(context)
+            wasBusy = busy
+        }
+    }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
@@ -77,9 +86,7 @@ fun ApyaarApp() {
         ) {
             composable(Destination.HOME.route) { HomeScreen() }
             composable(Destination.WATCH.route) { CastScreen(castHub) }
-            composable(Destination.NUDGE.route) {
-                PlaceholderScreen("Nudge", "Instant nudges are coming soon")
-            }
+            composable(Destination.NUDGE.route) { NudgeScreen() }
             composable(Destination.GAMES.route) {
                 PlaceholderScreen("Games Arcade", "Multiplayer games are coming soon")
             }

@@ -75,6 +75,11 @@ class CastHub(context: Context) {
         )
     }
 
+    /** Stops sharing the phone video: its address stops working. Called when casting ends. */
+    fun stopLocalSharing() {
+        localServer.stop()
+    }
+
     fun destroy() {
         localServer.stop()
         google.destroy()

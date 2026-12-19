@@ -35,7 +35,7 @@ class HttpUrlTransport(private val network: Network?) : HttpTransport {
             connection.readTimeout = READ_TIMEOUT_MS
             connection.instanceFollowRedirects = false
             connection.requestMethod = method
-            connection.setRequestProperty("User-Agent", "Android/1.0 UPnP/1.1 VidCast/0.1")
+            connection.setRequestProperty("User-Agent", "Android/1.0 UPnP/1.1 APYAAR/0.2")
             headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
             if (body != null) {
                 val bytes = body.toByteArray(Charsets.UTF_8)

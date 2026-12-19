@@ -144,7 +144,7 @@ class CastController(context: Context) : PlaybackTarget {
     private fun buildReport(): String {
         val out = StringBuilder()
         val wifi = SsdpDiscovery.findWifiNetwork(appContext)
-        out.appendLine("VidCast network check")
+        out.appendLine("APYAAR network check")
         out.appendLine("Wi-Fi network found: ${wifi != null}")
         val routes = if (wifi != null) listOf("over Wi-Fi" to wifi, "default route" to null) else listOf("default route" to null)
         for ((label, network) in routes) {

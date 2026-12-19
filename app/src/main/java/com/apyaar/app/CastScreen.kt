@@ -58,8 +58,17 @@ fun CastScreen(hub: CastHub) {
     LaunchedEffect(Unit) {
         if (hub.active == null && dlna.devices.isEmpty() && !dlna.isSearching) dlna.search()
     }
+    val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) hub.castLocal(uri, null)
+        if (uri != null) {
+            // Keep permission to read the video even after the screen is closed (background casting).
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) {
+                // Some pickers do not allow it. Casting still works while the app is alive.
+            }
+            hub.castLocal(uri, null)
+        }
     }
     Column(
         modifier = Modifier
@@ -170,7 +179,7 @@ private fun Diagnostics(cast: CastController) {
         )
         TextButton(onClick = {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("VidCast report", report))
+            clipboard.setPrimaryClip(ClipData.newPlainText("APYAAR report", report))
             Toast.makeText(context, "Report copied", Toast.LENGTH_SHORT).show()
         }) { Text("Copy report") }
     }

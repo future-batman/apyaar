@@ -3,17 +3,19 @@ package com.apyaar.castcore.local
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import java.io.BufferedInputStream
-import java.io.FileInputStream
 import java.io.OutputStream
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 
 /** A video file on the phone that the user picked. */
 data class LocalVideo(val uri: Uri, val name: String, val mimeType: String, val size: Long)
@@ -31,6 +33,10 @@ class LocalVideoServer(context: Context) {
     private val random = SecureRandom()
 
     @Volatile private var server: ServerSocket? = null
+    private var boundHost: String? = null
+
+    // At most this many TV connections at once. Stops a flood from using up the phone.
+    private val slots = Semaphore(MAX_CONNECTIONS)
 
     /** Describes the picked file, or null if it cannot be read. */
     fun describe(uri: Uri, fallbackMime: String?): LocalVideo? = try {
@@ -55,12 +61,18 @@ class LocalVideoServer(context: Context) {
     @Synchronized
     fun share(video: LocalVideo, hostAddress: String?): String? {
         val host = hostAddress ?: return null
-        val s = server ?: ServerSocket().also {
-            it.reuseAddress = true
-            it.bind(InetSocketAddress(0))
-            server = it
-            pool.execute { acceptLoop(it) }
+        if (server == null || boundHost != host || server?.isClosed == true) {
+            closeServer()
+            // Listen on the Wi-Fi address only, not on mobile data or a hotspot.
+            val fresh = ServerSocket().also {
+                it.reuseAddress = true
+                it.bind(InetSocketAddress(InetAddress.getByName(host), 0))
+            }
+            server = fresh
+            boundHost = host
+            pool.execute { acceptLoop(fresh) }
         }
+        val s = server ?: return null
         val bytes = ByteArray(16)
         random.nextBytes(bytes)
         val token = bytes.joinToString("") { "%02x".format(it) }
@@ -72,12 +84,17 @@ class LocalVideoServer(context: Context) {
     @Synchronized
     fun stop() {
         shared.clear()
+        closeServer()
+    }
+
+    private fun closeServer() {
         try {
             server?.close()
         } catch (e: Exception) {
             // already closed
         }
         server = null
+        boundHost = null
     }
 
     private fun acceptLoop(s: ServerSocket) {
@@ -87,7 +104,17 @@ class LocalVideoServer(context: Context) {
             } catch (e: Exception) {
                 return
             }
-            pool.execute { handle(socket) }
+            if (!slots.tryAcquire()) {
+                try { socket.close() } catch (e: Exception) { /* ignore */ }
+                continue
+            }
+            pool.execute {
+                try {
+                    handle(socket)
+                } finally {
+                    slots.release()
+                }
+            }
         }
     }
 
@@ -154,22 +181,22 @@ class LocalVideoServer(context: Context) {
             respond(out, 404, "Not Found", emptyMap(), null)
             return
         }
-        pfd.use {
-            FileInputStream(it.fileDescriptor).channel.use { channel ->
-                channel.position(start)
-                writeHead(out, code, text, h)
-                val buffer = java.nio.ByteBuffer.allocate(64 * 1024)
-                var left = length
-                while (left > 0) {
-                    buffer.clear()
-                    if (left < buffer.capacity()) buffer.limit(left.toInt())
-                    val n = channel.read(buffer)
-                    if (n < 0) break
-                    out.write(buffer.array(), 0, n)
-                    left -= n
-                }
-                out.flush()
+        // AutoCloseInputStream closes the file exactly once (closing it twice can crash on Android 10+).
+        ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+            val channel = input.channel
+            channel.position(start)
+            writeHead(out, code, text, h)
+            val buffer = java.nio.ByteBuffer.allocate(64 * 1024)
+            var left = length
+            while (left > 0) {
+                buffer.clear()
+                if (left < buffer.capacity()) buffer.limit(left.toInt())
+                val n = channel.read(buffer)
+                if (n < 0) break
+                out.write(buffer.array(), 0, n)
+                left -= n
             }
+            out.flush()
         }
     }
 
@@ -204,6 +231,8 @@ class LocalVideoServer(context: Context) {
     }
 
     companion object {
+        private const val MAX_CONNECTIONS = 16
+
         /** The phone's IPv4 address on Wi-Fi, or null when not on Wi-Fi. */
         fun wifiAddress(context: Context): String? {
             val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager

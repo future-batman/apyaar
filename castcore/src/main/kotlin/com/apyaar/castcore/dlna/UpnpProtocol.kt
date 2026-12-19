@@ -79,7 +79,7 @@ object SsdpParser {
             "MAN: \"ssdp:discover\"\r\n" +
             "MX: $maxWaitSeconds\r\n" +
             "ST: $searchTarget\r\n" +
-            "USER-AGENT: Android/1.0 UPnP/1.1 VidCast/0.1\r\n\r\n"
+            "USER-AGENT: Android/1.0 UPnP/1.1 APYAAR/0.2\r\n\r\n"
 }
 
 object XmlEscape {

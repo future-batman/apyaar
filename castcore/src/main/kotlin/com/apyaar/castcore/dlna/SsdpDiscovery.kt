@@ -36,7 +36,7 @@ class SsdpDiscovery(context: Context, private val network: Network?) {
     ) {
         val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         // Many phones ignore multicast answers unless this lock is held.
-        val lock = wifi?.createMulticastLock("vidcast-ssdp")?.apply {
+        val lock = wifi?.createMulticastLock("apyaar-ssdp")?.apply {
             setReferenceCounted(false)
             acquire()
         }

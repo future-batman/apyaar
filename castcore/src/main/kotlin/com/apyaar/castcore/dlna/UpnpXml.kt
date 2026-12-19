@@ -9,8 +9,13 @@ import org.xml.sax.InputSource
 
 /** Small helpers for reading the XML that TVs send. Input is untrusted. */
 internal object Xml {
+    private val DOCTYPE = Regex("<!\\s*(DOCTYPE|ENTITY)", RegexOption.IGNORE_CASE)
+
     /** Parses XML, refusing DTDs and external entities where the parser allows it. Null if invalid. */
     fun parse(xml: String): Document? = try {
+        // TVs never need a DOCTYPE. Refusing it stops "entity bomb" tricks, even on
+        // Android where the parser ignores the safety switches below.
+        if (DOCTYPE.containsMatchIn(xml)) throw IllegalArgumentException("DOCTYPE not allowed")
         val factory = DocumentBuilderFactory.newInstance()
         factory.isNamespaceAware = false
         val safety = listOf(
