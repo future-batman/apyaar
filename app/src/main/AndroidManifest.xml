@@ -5,7 +5,8 @@
         android:allowBackup="true"
         android:icon="@android:drawable/sym_def_app_icon"
         android:label="APYAAR"
-        android:theme="@style/Theme.APYAAR">
+        android:theme="@style/Theme.APYAAR"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true">

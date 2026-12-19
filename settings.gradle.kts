@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "APYAAR"
 include(":app")
+include(":castcore")

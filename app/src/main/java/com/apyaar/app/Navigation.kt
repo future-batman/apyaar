@@ -13,6 +13,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import com.apyaar.castcore.cast.CastHub
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,6 +41,10 @@ enum class Destination(
 @Composable
 fun ApyaarApp() {
     val navController = rememberNavController()
+    // One casting hub for the whole app, so a TV stays connected while you move between tabs.
+    val context = LocalContext.current
+    val castHub = remember { CastHub(context) }
+    DisposableEffect(Unit) { onDispose { castHub.destroy() } }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
@@ -68,9 +76,7 @@ fun ApyaarApp() {
             modifier = Modifier.padding(padding)
         ) {
             composable(Destination.HOME.route) { HomeScreen() }
-            composable(Destination.WATCH.route) {
-                PlaceholderScreen("Watch Together", "Synced video rooms are coming soon")
-            }
+            composable(Destination.WATCH.route) { CastScreen(castHub) }
             composable(Destination.NUDGE.route) {
                 PlaceholderScreen("Nudge", "Instant nudges are coming soon")
             }
