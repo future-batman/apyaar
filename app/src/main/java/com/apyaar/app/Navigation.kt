@@ -13,10 +13,9 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import com.apyaar.castcore.cast.CastHub
+import com.apyaar.castcore.cast.CastHolder
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,10 +40,10 @@ enum class Destination(
 @Composable
 fun ApyaarApp() {
     val navController = rememberNavController()
-    // One casting hub for the whole app, so a TV stays connected while you move between tabs.
+    // One casting hub for the whole app process. It keeps casting (and the background
+    // service) going even after this screen is closed.
     val context = LocalContext.current
-    val castHub = remember { CastHub(context) }
-    DisposableEffect(Unit) { onDispose { castHub.destroy() } }
+    val castHub = remember { CastHolder.get(context) }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 

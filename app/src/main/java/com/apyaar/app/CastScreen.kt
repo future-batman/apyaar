@@ -58,6 +58,17 @@ fun CastScreen(hub: CastHub) {
     LaunchedEffect(Unit) {
         if (hub.active == null && dlna.devices.isEmpty() && !dlna.isSearching) dlna.search()
     }
+    // Android 13+ asks before showing the "Casting" notification that keeps casting alive.
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(hub.active != null) {
+        if (hub.active != null && android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) hub.castLocal(uri, null)
     }

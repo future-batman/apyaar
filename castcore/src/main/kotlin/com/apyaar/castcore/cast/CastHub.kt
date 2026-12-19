@@ -35,6 +35,14 @@ class CastHub(context: Context) {
             else -> null
         }
 
+    /** True while a video is loading, playing or paused on the TV. Reads Compose state. */
+    val isCasting: Boolean
+        get() = active?.status.let {
+            it == com.apyaar.castcore.dlna.CastStatus.LOADING ||
+                it == com.apyaar.castcore.dlna.CastStatus.PLAYING ||
+                it == com.apyaar.castcore.dlna.CastStatus.PAUSED
+        }
+
     fun connect(route: CastRoute) {
         dlna.disconnect()
         google.connect(route)
