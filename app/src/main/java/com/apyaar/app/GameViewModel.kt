@@ -30,6 +30,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     var offline by mutableStateOf(false)
     var loadingList by mutableStateOf(false)
 
+    /** Set when a game started by itself; the app then switches to the Games tab. */
+    var requestGamesTab by mutableStateOf(false)
+
+    private val handledStarts = HashSet<String>()
     private var roomJob: Job? = null
     private var listJob: Job? = null
 
@@ -42,8 +46,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val r = Api.call("GET", "/game/list", token)
             if (r.ok) {
-                rooms = GameJson.parseRooms(r.json.optJSONArray("rooms"))
+                val list = GameJson.parseRooms(r.json.optJSONArray("rooms"))
+                rooms = list
                 offline = false
+                maybeAutoOpen(list)
             } else if (r.code == 0) {
                 offline = true
             }
@@ -68,9 +74,41 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         listJob = null
     }
 
+    /**
+     * A game that was just started (accepted, no moves yet) opens by itself, so when your partner
+     * starts a game and you both have the app open, you both land on the board.
+     */
+    private fun maybeAutoOpen(list: List<RoomUi>) {
+        val nowSec = System.currentTimeMillis() / 1000
+        val fresh = list.filter {
+            it.status == "active" && it.version <= 2 && nowSec - it.updatedAt <= 120 && it.id !in handledStarts
+        }
+        for (r in fresh) handledStarts.add(r.id)
+        val first = fresh.firstOrNull() ?: return
+        if (current == null) {
+            open(first)
+            requestGamesTab = true
+        }
+    }
+
+    /** Opens a game by its id (used when a notification is tapped). */
+    fun openById(roomId: String) {
+        val token = auth() ?: return
+        viewModelScope.launch {
+            val r = Api.call("GET", "/game/state?room=$roomId&since=0", token)
+            val o = r.json.optJSONObject("room")
+            if (r.ok && o != null) {
+                open(GameJson.parseRoom(o))
+            } else if (r.code == 404) {
+                error = "That game is no longer available."
+            }
+        }
+    }
+
     // ---- One room ------------------------------------------------------------------------
 
     fun open(room: RoomUi) {
+        handledStarts.add(room.id)
         current = room
         error = null
         startRoomPolling(room.id)

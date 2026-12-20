@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 
 object Notifier {
     const val CHANNEL_ID = "nudges"
+    const val EXTRA_GAME_ROOM = "game_room_id"
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -31,7 +32,7 @@ object Notifier {
     }
 
     @SuppressLint("MissingPermission")
-    fun show(context: Context, title: String, text: String, vibration: LongArray?) {
+    fun show(context: Context, title: String, text: String, vibration: LongArray?, roomId: String? = null) {
         ensureChannel(context)
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
@@ -40,10 +41,12 @@ object Notifier {
             return
         }
         val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (roomId != null) putExtra(EXTRA_GAME_ROOM, roomId)
         }
+        val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
         val pending = PendingIntent.getActivity(
-            context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            context, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nudge)
@@ -55,7 +58,6 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(pending)
             .build()
-        val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
         NotificationManagerCompat.from(context).notify(id, notification)
         if (vibration != null) vibrate(context, vibration)
     }

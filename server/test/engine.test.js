@@ -111,3 +111,7 @@ test("options are cleaned", () => {
   assert.deepEqual(T.cleanOptions({ bestOf: 99, hostMark: "Z" }), { bestOf: 3, hostMark: "X" });
   assert.deepEqual(T.cleanOptions(null), { bestOf: 3, hostMark: "X" });
 });
+
+test("tic-tac-toe starts by itself when the partner is online; consent games must not", () => {
+  assert.equal(T.autoAccept, true);
+});

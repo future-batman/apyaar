@@ -68,6 +68,8 @@ export class Hub extends DurableObject {
       CREATE TABLE IF NOT EXISTS nudges (
         id INTEGER PRIMARY KEY AUTOINCREMENT, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
         message TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS presence (
+        user_id TEXT PRIMARY KEY, seen INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS games (
         id TEXT PRIMARY KEY, host_id TEXT NOT NULL, guest_id TEXT NOT NULL,
         status TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
@@ -76,6 +78,19 @@ export class Hub extends DurableObject {
       CREATE TABLE IF NOT EXISTS rate (
         key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);
     `);
+  }
+
+  // Remembers that this person's app is open right now (any request counts).
+  touchPresence(userId) {
+    const now = Math.floor(Date.now() / 1000);
+    this.lastPresenceWrite = this.lastPresenceWrite || new Map();
+    if (now - (this.lastPresenceWrite.get(userId) || 0) < 5) return;
+    this.lastPresenceWrite.set(userId, now);
+    this.run("INSERT OR REPLACE INTO presence (user_id, seen) VALUES (?, ?)", userId, now);
+  }
+  isOnline(userId) {
+    const r = this.first("SELECT seen FROM presence WHERE user_id = ?", userId);
+    return !!r && Math.floor(Date.now() / 1000) - r.seen <= 15;
   }
 
   rows(query, ...binds) { return this.sql.exec(query, ...binds).toArray(); }
@@ -120,6 +135,7 @@ export class Hub extends DurableObject {
 
       const me = await this.authenticate(request);
       if (!me) return fail(401, "Please sign in again");
+      this.touchPresence(me.id);
 
       switch (route) {
         case "POST /profile": return this.profile(me, body);
@@ -344,10 +360,13 @@ export class Hub extends DurableObject {
     }
     const made = Room.newRoom({ id: randomHex(8), game, hostId: me.id, guestId: friend.id, options: body.options, now });
     if (made.error) return fail(400, made.error);
+    // If your partner has the app open, a casual game starts on both phones without asking.
+    const autoStarted = GAMES[game].autoAccept === true && this.isOnline(friend.id);
+    if (autoStarted) Room.respond(made.room, friend.id, true, now);
     this.saveRoom(made.room);
     this.run(`DELETE FROM games WHERE id IN (SELECT id FROM games WHERE (host_id = ? OR guest_id = ?)
               AND status NOT IN ('invited','active') ORDER BY updated_at DESC LIMIT -1 OFFSET 50)`, me.id, me.id);
-    await this.pushTo(friend.id, {
+    if (!autoStarted) await this.pushTo(friend.id, {
       type: "game_invite", roomId: made.room.id, game, title: GAMES[game].title, fromId: me.id, fromName: me.name,
     });
     return json({ ok: true, room: this.roomJson(made.room, me) });
@@ -441,6 +460,7 @@ export class Hub extends DurableObject {
 
   deleteMe(me) {
     this.run("DELETE FROM games WHERE host_id = ? OR guest_id = ?", me.id, me.id);
+    this.run("DELETE FROM presence WHERE user_id = ?", me.id);
     this.run("DELETE FROM friends WHERE user_id = ? OR friend_id = ?", me.id, me.id);
     this.run("DELETE FROM blocks WHERE user_id = ? OR blocked_id = ?", me.id, me.id);
     this.run("DELETE FROM pair_codes WHERE user_id = ?", me.id);

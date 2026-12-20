@@ -21,6 +21,9 @@ const other = (state, id) => state.players.find((p) => p !== id);
 
 const tictactoe = {
   title: "Tic-Tac-Toe",
+  // A casual game: if your partner has the app open, the game starts on both phones at once.
+  // (Games that need personal consent, such as the 18+ ones, must keep this false.)
+  autoAccept: true,
 
   cleanOptions(options) {
     const o = options && typeof options === "object" ? options : {};

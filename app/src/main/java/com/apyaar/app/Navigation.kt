@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -92,6 +93,34 @@ fun ApyaarApp() {
     }
 
     val casting = castHub.active != null
+
+    // While the app is on screen, keep checking for games so a game your partner starts opens
+    // on this phone too, and so the server knows you are online.
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                gameVm.refreshList()
+                kotlinx.coroutines.delay(3000)
+            }
+        }
+    }
+    // A game started by itself: show the Games tab.
+    LaunchedEffect(gameVm.requestGamesTab) {
+        if (gameVm.requestGamesTab) {
+            goTo(Destination.GAMES.route)
+            gameVm.requestGamesTab = false
+        }
+    }
+    // A tapped notification: show the Games tab and the game it is about.
+    val link = AppLinks.gameLink
+    LaunchedEffect(link?.stamp) {
+        if (link != null) {
+            goTo(Destination.GAMES.route)
+            link.roomId?.let { gameVm.openById(it) }
+            AppLinks.gameLink = null
+        }
+    }
 
     Scaffold(
         topBar = {

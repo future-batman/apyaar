@@ -85,10 +85,8 @@ fun ArcadeScreen(nudgeVm: NudgeViewModel, gameVm: GameViewModel) {
         return
     }
 
-    DisposableEffect(Unit) {
-        gameVm.startListPolling()
-        onDispose { gameVm.stopListPolling() }
-    }
+    // The list is refreshed every few seconds by the app itself (see ApyaarApp).
+    LaunchedEffect(Unit) { gameVm.refreshList() }
 
     var picking by remember { mutableStateOf<GameEntry?>(null) }
     val me = Session.userId(gameVm.getApplication<Application>())

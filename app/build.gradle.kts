@@ -17,8 +17,8 @@ android {
         applicationId = "com.apyaar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.5.0"
+        versionCode = 5
+        versionName = "0.5.1"
         buildConfigField("String", "SERVER_URL", "\"https://apyaar-server.paraskamboj3813.workers.dev\"")
     }
 
