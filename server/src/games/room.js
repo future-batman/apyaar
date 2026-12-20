@@ -107,6 +107,19 @@ export function move(room, userId, moveId, baseVersion, mv, now) {
   return { room };
 }
 
+// Remember which game was started as the rematch of this one, so the OTHER phone,
+// still looking at the finished game, can jump to the new game by itself.
+export function linkRematch(oldRoom, newRoomId, now) {
+  oldRoom.nextRoomId = newRoomId;
+  oldRoom.version += 1;
+  oldRoom.updatedAt = now;
+  return oldRoom;
+}
+
+export function isOpen(room) {
+  return room.status === "invited" || room.status === "active";
+}
+
 export function leave(room, userId, now) {
   if (!isMember(room, userId)) return { error: "You are not in this game", status: 403 };
   if (room.status !== "active") return { error: "This game is not active", status: 409 };
@@ -136,5 +149,6 @@ export function view(room, userId, now, names = {}) {
     peerOnline: peerOnline(room, userId, now),
     updatedAt: room.updatedAt,
     expiresAt: room.expiresAt,
+    nextRoomId: room.nextRoomId || null,
   };
 }
