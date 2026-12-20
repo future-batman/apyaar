@@ -101,7 +101,7 @@ fun HomeScreen(
                 Modifier.weight(1f).fillMaxHeight()
             )
             ActionTile(
-                "Send a nudge", "Tell a friend you care",
+                "Send a nudge", "Tell your partner you care",
                 Icons.Filled.Favorite, ApyaarPink, onNudge,
                 Modifier.weight(1f).fillMaxHeight()
             )
@@ -111,12 +111,12 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             ActionTile(
-                "Watch with friends", "Create or join a room",
+                "Watch together", "Same video, same moment",
                 Icons.Filled.Groups, ApyaarViolet, onWatch,
                 Modifier.weight(1f).fillMaxHeight()
             )
             ActionTile(
-                "Games", "Play with a friend",
+                "Games", "Play with your partner",
                 Icons.Filled.SportsEsports, ApyaarAmber, onGames,
                 Modifier.weight(1f).fillMaxHeight()
             )

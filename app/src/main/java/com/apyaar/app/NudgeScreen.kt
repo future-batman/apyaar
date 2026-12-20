@@ -86,7 +86,7 @@ fun NudgeScreen(vm: NudgeViewModel = viewModel()) {
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Choose the name your friends will see. There is no email or password. " +
+                        "Choose the name your partner will see. There is no email or password. " +
                             "Your profile is kept safely on this phone."
                     )
                     OutlinedTextField(
@@ -125,9 +125,9 @@ fun NudgeScreen(vm: NudgeViewModel = viewModel()) {
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Add a friend", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Add your partner", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        "1. Make a code and send it to your friend.\n2. Your friend types it on their phone.",
+                        "1. Make a code and send it to your partner.\n2. Your partner types it on their phone.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Button(onClick = { vm.makeCode() }, enabled = !vm.busy) { Text("Make my pairing code") }
@@ -156,11 +156,11 @@ fun NudgeScreen(vm: NudgeViewModel = viewModel()) {
                         }
                     }
                     HorizontalDivider()
-                    Text("Got a code from a friend?", style = MaterialTheme.typography.bodyMedium)
+                    Text("Got a code from your partner?", style = MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(
                         value = pairInput,
                         onValueChange = { pairInput = it.take(8) },
-                        label = { Text("Friend's code") },
+                        label = { Text("Partner's code") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                         modifier = Modifier.fillMaxWidth()
@@ -246,7 +246,7 @@ fun NudgeScreen(vm: NudgeViewModel = viewModel()) {
 internal fun NudgeComposer(vm: NudgeViewModel, onConfirm: ((Confirm) -> Unit)?) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (vm.friends.isEmpty()) {
-            Text("You have no friends here yet. Pair with a friend using a code, then they will show up here.")
+            Text("You have no partner here yet. Pair with your partner using a code, then they will show up here.")
             return@Column
         }
         Text("To:", style = MaterialTheme.typography.labelLarge)
@@ -272,7 +272,7 @@ internal fun NudgeComposer(vm: NudgeViewModel, onConfirm: ((Confirm) -> Unit)?) 
                             "You can pair again later with a new code."
                         ) { vm.unfriend(selected.id) }
                     )
-                }) { Text("Unfriend") }
+                }) { Text("Unpair") }
                 TextButton(onClick = {
                     onConfirm(
                         Confirm(
@@ -343,8 +343,8 @@ fun QuickNudgeSheet(vm: NudgeViewModel, onOpenNudgeTab: () -> Unit) {
             Text("Create your profile first. There is no email or password.")
             Button(onClick = onOpenNudgeTab) { Text("Set up Nudge") }
         } else if (vm.friends.isEmpty()) {
-            Text("You have no friends here yet. Pair with a friend using a code.")
-            Button(onClick = onOpenNudgeTab) { Text("Add a friend") }
+            Text("You have no partner here yet. Pair with your partner using a code.")
+            Button(onClick = onOpenNudgeTab) { Text("Add your partner") }
         } else {
             NudgeComposer(vm, null)
             vm.status?.let { Text(it, color = MaterialTheme.colorScheme.tertiary) }

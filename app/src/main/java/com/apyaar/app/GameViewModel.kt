@@ -136,7 +136,15 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                     offline = false
                     val roomJson = r.json.optJSONObject("room")
                     if (roomJson != null) {
-                        current = GameJson.parseRoom(roomJson)
+                        val updated = GameJson.parseRoom(roomJson)
+                        current = updated
+                        // Your partner pressed Rematch: follow them into the new game by yourself.
+                        val next = updated.nextRoomId
+                        if (next != null && next !in handledStarts) {
+                            handledStarts.add(next)
+                            openById(next)
+                            break
+                        }
                     } else if (r.json.optBoolean("unchanged", false)) {
                         val c = current
                         if (c != null && c.peerOnline != r.json.optBoolean("peerOnline", c.peerOnline)) {
@@ -163,7 +171,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun copyWithPresence(c: RoomUi, online: Boolean) = RoomUi(
         c.id, c.game, c.title, c.status, c.version, c.hostId, c.guestId, c.hostName, c.guestName,
-        c.bestOf, c.hostMark, c.state, c.winnerId, c.leftId, c.you, online, c.updatedAt
+        c.bestOf, c.hostMark, c.state, c.winnerId, c.leftId, c.you, online, c.updatedAt, c.nextRoomId
     )
 
     private fun applyRoomResponse(json: JSONObject) {
@@ -176,7 +184,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Actions -------------------------------------------------------------------------
 
     /** Sends an invitation and opens the waiting room. */
-    fun invite(friendId: String, game: String, bestOf: Int, hostMark: String) {
+    fun invite(friendId: String, game: String, bestOf: Int, hostMark: String, rematchOf: String? = null) {
         val token = auth() ?: return
         if (busy) return
         busy = true
@@ -186,6 +194,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 .put("friendId", friendId)
                 .put("game", game)
                 .put("options", JSONObject().put("bestOf", bestOf).put("hostMark", hostMark))
+            if (rematchOf != null) body.put("rematchOf", rematchOf)
             val r = Api.call("POST", "/game/create", token, body)
             busy = false
             if (r.ok) {

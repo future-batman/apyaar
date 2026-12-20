@@ -244,9 +244,9 @@ private fun BoardPanel(vm: GameViewModel, room: RoomUi) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
                 onClick = {
-                    // Rematch is a new invitation, so your partner chooses to play again. Marks swap.
+                    // Rematch starts a new game and links it to this one, so your partner's phone follows too. Marks swap.
                     val myMark = st.marks[me] ?: "X"
-                    vm.invite(oppId, room.game, room.bestOf, if (myMark == "X") "O" else "X")
+                    vm.invite(oppId, room.game, room.bestOf, if (myMark == "X") "O" else "X", rematchOf = room.id)
                 },
                 enabled = !vm.busy,
                 modifier = Modifier.weight(1f)

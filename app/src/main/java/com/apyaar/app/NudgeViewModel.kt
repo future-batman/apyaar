@@ -173,7 +173,7 @@ class NudgeViewModel(app: Application) : AndroidViewModel(app) {
             val r = Api.call("POST", "/pair", token, JSONObject().put("code", clean))
             if (r.ok) {
                 val friend = r.json.optJSONObject("friend")
-                status = "Paired with " + (friend?.optString("name") ?: "your friend") + "!"
+                status = "Paired with " + (friend?.optString("name") ?: "your partner") + "!"
                 refresh()
             } else {
                 status = r.error
@@ -199,7 +199,7 @@ class NudgeViewModel(app: Application) : AndroidViewModel(app) {
             status = when {
                 !r.ok -> r.error
                 r.json.optBoolean("delivered", false) -> "Nudge sent!"
-                else -> r.json.optString("reason", "Saved, but your friend's phone could not be reached.")
+                else -> r.json.optString("reason", "Saved, but your partner's phone could not be reached.")
             }
             if (r.ok) refresh()
             busy = false

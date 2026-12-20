@@ -65,7 +65,7 @@ fun ProfileScreen(vm: NudgeViewModel, onOpenNudgeTab: () -> Unit) {
                         Column {
                             Text(vm.myName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "${vm.friends.size} friend(s)",
+                                if (vm.friends.isEmpty()) "Not paired yet" else "Paired with " + vm.friends.joinToString { it.name },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -74,7 +74,7 @@ fun ProfileScreen(vm: NudgeViewModel, onOpenNudgeTab: () -> Unit) {
                     OutlinedTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it.take(30) },
-                        label = { Text("Name your friends see") },
+                        label = { Text("Name your partner sees") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -158,7 +158,7 @@ fun ProfileScreen(vm: NudgeViewModel, onOpenNudgeTab: () -> Unit) {
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete your account?") },
             text = {
-                Text("This removes your profile, friends and nudge history from the server. It cannot be undone.")
+                Text("This removes your profile, partner and nudge history from the server. It cannot be undone.")
             },
             confirmButton = {
                 TextButton(onClick = { vm.deleteAccount(); confirmDelete = false }) { Text("Delete") }

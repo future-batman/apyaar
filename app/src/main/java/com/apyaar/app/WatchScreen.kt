@@ -23,13 +23,20 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun WatchScreen(onCast: () -> Unit) {
+fun WatchScreen(
+    nudgeVm: NudgeViewModel,
+    onCast: () -> Unit,
+    onWatchTogether: (FriendUi) -> Unit
+) {
+    // Make sure we know who your partner is.
+    LaunchedEffect(Unit) { nudgeVm.refresh() }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -53,37 +60,37 @@ fun WatchScreen(onCast: () -> Unit) {
                     Icon(Icons.Filled.Groups, contentDescription = null, tint = ApyaarViolet)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "Watch with friends",
+                        "Watch with your partner",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.tertiaryContainer
-                    ) {
-                        Text(
-                            "Coming soon",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    }
                 }
                 Text(
-                    "Everyone plays their own copy of the same video, and APYAAR keeps you all at " +
-                        "the same moment. Pause, play and seek together, and chat while you watch.",
+                    "You each play your own copy of the same downloaded video, and APYAAR keeps " +
+                        "you both at the same moment. Pause, play and seek together, wherever you are.",
                     style = MaterialTheme.typography.bodyMedium
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = {}, enabled = false) { Text("Create room") }
-                    OutlinedButton(onClick = {}, enabled = false) { Text("Join with code") }
-                }
                 Text(
-                    "This is the next big feature we are building.",
+                    "1. Both of you download the same video file.\n" +
+                        "2. Open the room below.\n" +
+                        "3. Both choose that same file. Then press play.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (nudgeVm.friends.isEmpty()) {
+                    Text(
+                        "Pair with your partner first. Open the Nudge tab, make a code and send it to them.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else {
+                    nudgeVm.friends.forEach { partner ->
+                        Button(onClick = { onWatchTogether(partner) }) {
+                            Text("Watch with ${partner.name}")
+                        }
+                    }
+                }
             }
         }
 

@@ -37,7 +37,9 @@ class RoomUi(
     val leftId: String?,
     val you: String,
     val peerOnline: Boolean,
-    val updatedAt: Long
+    val updatedAt: Long,
+    /** Set on a finished game when a rematch was started: the id of the new game. */
+    val nextRoomId: String? = null
 ) {
     val isHost: Boolean get() = you == hostId
     val opponentId: String get() = if (isHost) guestId else hostId
@@ -106,7 +108,8 @@ object GameJson {
             leftId = result?.optString("leftId", "")?.takeIf { it.isNotEmpty() && it != "null" },
             you = o.optString("you"),
             peerOnline = o.optBoolean("peerOnline", false),
-            updatedAt = o.optLong("updatedAt", 0L)
+            updatedAt = o.optLong("updatedAt", 0L),
+            nextRoomId = o.optString("nextRoomId", "").takeIf { it.isNotEmpty() && it != "null" }
         )
     }
 

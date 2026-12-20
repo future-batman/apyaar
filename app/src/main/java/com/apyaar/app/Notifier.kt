@@ -24,7 +24,7 @@ object Notifier {
         val nm = context.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             val channel = NotificationChannel(CHANNEL_ID, "Nudges", NotificationManager.IMPORTANCE_HIGH)
-            channel.description = "Nudges and news from your friends"
+            channel.description = "Nudges and news from your partner"
             // We vibrate ourselves so each nudge can use the pattern the sender chose.
             channel.enableVibration(false)
             nm.createNotificationChannel(channel)

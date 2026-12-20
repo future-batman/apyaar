@@ -39,7 +39,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
+import androidx.navigation.navArgument
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -176,7 +178,25 @@ fun ApyaarApp() {
                     onGames = { goTo(Destination.GAMES.route) }
                 )
             }
-            composable(Destination.WATCH.route) { WatchScreen(onCast = { showCast = true }) }
+            composable(Destination.WATCH.route) {
+                WatchScreen(
+                    nudgeVm = nudgeVm,
+                    onCast = { showCast = true },
+                    onWatchTogether = { partner -> navController.navigate("watchtogether/${partner.id}") }
+                )
+            }
+            composable(
+                route = "watchtogether/{partnerId}",
+                arguments = listOf(navArgument("partnerId") { type = NavType.StringType })
+            ) { entry ->
+                val partnerId = entry.arguments?.getString("partnerId").orEmpty()
+                val partnerName = nudgeVm.friends.firstOrNull { it.id == partnerId }?.name ?: "your partner"
+                WatchTogetherScreen(
+                    partnerId = partnerId,
+                    partnerName = partnerName,
+                    onBack = { navController.popBackStack() }
+                )
+            }
             composable(Destination.NUDGE.route) { NudgeScreen(nudgeVm) }
             composable(Destination.GAMES.route) { ArcadeScreen(nudgeVm, gameVm) }
             composable(Destination.PROFILE.route) {

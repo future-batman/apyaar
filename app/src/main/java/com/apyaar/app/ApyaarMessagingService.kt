@@ -23,7 +23,7 @@ class ApyaarMessagingService : FirebaseMessagingService() {
         when (data["type"]) {
             "nudge" -> Notifier.show(
                 this,
-                data["fromName"] ?: "A friend",
+                data["fromName"] ?: "Your partner",
                 data["message"] ?: "Nudge",
                 parseVibration(data["vibration"])
             )
@@ -58,7 +58,7 @@ class ApyaarMessagingService : FirebaseMessagingService() {
             )
             "paired" -> Notifier.show(
                 this,
-                "New friend!",
+                "Partner paired!",
                 (data["fromName"] ?: "Someone") + " paired with you on APYAAR",
                 longArrayOf(0, 200, 100, 200)
             )
