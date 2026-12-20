@@ -5,6 +5,7 @@ import { DurableObject } from "cloudflare:workers";
 import { sendFcm } from "./fcm.js";
 import { GAMES } from "./games/engine.js";
 import * as Room from "./games/room.js";
+import * as Watch from "./watch.js";
 
 export default {
   async fetch(request, env) {
@@ -75,6 +76,8 @@ export class Hub extends DurableObject {
         status TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS games_host ON games (host_id, updated_at);
       CREATE INDEX IF NOT EXISTS games_guest ON games (guest_id, updated_at);
+      CREATE TABLE IF NOT EXISTS watch_rooms (
+        room_key TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS rate (
         key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);
     `);
@@ -155,6 +158,8 @@ export class Hub extends DurableObject {
         case "POST /game/leave": return this.gameLeave(me, body);
         case "GET /game/state": return this.gameState(me, url);
         case "GET /game/list": return this.gameList(me);
+        case "GET /watch/state": return this.watchState(me, url);
+        case "POST /watch/event": return this.watchEvent(me, body);
         case "DELETE /me": return this.deleteMe(me);
         default: return fail(404, "Not found");
       }
@@ -170,7 +175,7 @@ export class Hub extends DurableObject {
     const now = Math.floor(Date.now() / 1000);
     this.run("DELETE FROM rate WHERE expires < ?", now);
     this.run("DELETE FROM pair_codes WHERE expires_at < ?", now);
-    const name = cleanText(body.name, 30) || "Friend";
+    const name = cleanText(body.name, 30) || "Partner";
     const fcmToken = cleanText(body.fcmToken, 500) || null;
     const id = randomHex(8);
     const secret = randomHex(24);
@@ -214,7 +219,7 @@ export class Hub extends DurableObject {
     const row = this.first("SELECT * FROM pair_codes WHERE code = ?", code);
     const now = Math.floor(Date.now() / 1000);
     if (!row || row.expires_at < now) return bad;
-    if (row.user_id === me.id) return fail(400, "That is your own code. Share it with a friend.");
+    if (row.user_id === me.id) return fail(400, "That is your own code. Share it with your partner.");
     const other = this.first("SELECT id, name, fcm_token FROM users WHERE id = ?", row.user_id);
     if (!other) return bad;
     const blocked = this.first(
@@ -245,6 +250,7 @@ export class Hub extends DurableObject {
     const fid = cleanText(body.friendId, 32);
     this.run("DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)",
       me.id, fid, fid, me.id);
+    this.run("DELETE FROM watch_rooms WHERE room_key = ?", Watch.keyFor(me.id, fid));
     return json({ ok: true });
   }
 
@@ -255,6 +261,7 @@ export class Hub extends DurableObject {
     this.run("INSERT OR IGNORE INTO blocks (user_id, blocked_id) VALUES (?, ?)", me.id, uid);
     this.run("DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)",
       me.id, uid, uid, me.id);
+    this.run("DELETE FROM watch_rooms WHERE room_key = ?", Watch.keyFor(me.id, uid));
     return json({ ok: true });
   }
 
@@ -271,7 +278,7 @@ export class Hub extends DurableObject {
     const friend = this.first(
       `SELECT u.id, u.name, u.fcm_token FROM friends f JOIN users u ON u.id = f.friend_id
        WHERE f.user_id = ? AND f.friend_id = ?`, me.id, toId);
-    if (!friend) return fail(403, "You can only nudge your friends");
+    if (!friend) return fail(403, "You can only nudge your partner");
     let vibration = DEFAULT_VIBRATION;
     if (Array.isArray(body.vibration) && body.vibration.length >= 1 && body.vibration.length <= 8) {
       const v = body.vibration.map((n) => Math.round(Number(n)));
@@ -281,12 +288,12 @@ export class Hub extends DurableObject {
     this.run("INSERT INTO nudges (from_id, to_id, message, created_at) VALUES (?, ?, ?, ?)", me.id, friend.id, message, now);
     this.run(`DELETE FROM nudges WHERE id IN (SELECT id FROM nudges WHERE from_id = ? OR to_id = ?
               ORDER BY id DESC LIMIT -1 OFFSET 200)`, me.id, me.id);
-    if (!friend.fcm_token) return json({ ok: true, delivered: false, reason: "Your friend has not opened APYAAR with notifications on yet" });
+    if (!friend.fcm_token) return json({ ok: true, delivered: false, reason: "Your partner has not opened APYAAR with notifications on yet" });
     const r = await sendFcm(this.env, friend.fcm_token, {
       type: "nudge", fromId: me.id, fromName: me.name, message, vibration, ts: String(now),
     });
     if (r.gone) this.run("UPDATE users SET fcm_token = NULL WHERE id = ?", friend.id);
-    return json({ ok: true, delivered: r.ok, reason: r.ok ? undefined : "Could not reach your friend's phone right now" });
+    return json({ ok: true, delivered: r.ok, reason: r.ok ? undefined : "Could not reach your partner's phone right now" });
   }
 
   history(me) {
@@ -351,8 +358,20 @@ export class Hub extends DurableObject {
     const friend = this.first(
       `SELECT u.id, u.name FROM friends f JOIN users u ON u.id = f.friend_id
        WHERE f.user_id = ? AND f.friend_id = ?`, me.id, friendId);
-    if (!friend) return fail(403, "You can only play with your friends");
+    if (!friend) return fail(403, "You can only play with your partner");
     const now = Math.floor(Date.now() / 1000);
+    // Rematch: if this phone is rematching a finished game, remember it so the other phone follows.
+    let rematchOf = null;
+    const oldId = cleanText(body.rematchOf, 40);
+    if (oldId) {
+      const old = this.roomFor(me, oldId);
+      if (old && old.game === game && Room.isMember(old, friend.id) && !Room.isOpen(old)) {
+        // Your partner already pressed Rematch: join that game instead of making a second one.
+        const existing = old.nextRoomId ? this.roomFor(me, old.nextRoomId) : null;
+        if (existing && Room.isOpen(existing)) return json({ ok: true, room: this.roomJson(existing, me) });
+        rematchOf = old;
+      }
+    }
     // One open invitation per pair and game: cancel older ones.
     for (const r of this.rows("SELECT id FROM games WHERE status = 'invited' AND host_id = ? AND guest_id = ?", me.id, friend.id)) {
       const old = this.loadRoom(r.id);
@@ -364,6 +383,10 @@ export class Hub extends DurableObject {
     const autoStarted = GAMES[game].autoAccept === true && this.isOnline(friend.id);
     if (autoStarted) Room.respond(made.room, friend.id, true, now);
     this.saveRoom(made.room);
+    if (rematchOf) {
+      Room.linkRematch(rematchOf, made.room.id, now);
+      this.saveRoom(rematchOf);
+    }
     this.run(`DELETE FROM games WHERE id IN (SELECT id FROM games WHERE (host_id = ? OR guest_id = ?)
               AND status NOT IN ('invited','active') ORDER BY updated_at DESC LIMIT -1 OFFSET 50)`, me.id, me.id);
     if (!autoStarted) await this.pushTo(friend.id, {
@@ -458,9 +481,53 @@ export class Hub extends DurableObject {
     return json({ ok: true, rooms });
   }
 
+  // ---- Watch together ----------------------------------------------------------------
+  // One shared room for each pair of partners. Times are in milliseconds.
+
+  partnerFor(me, partnerId) {
+    return this.first(
+      `SELECT u.id, u.name FROM friends f JOIN users u ON u.id = f.friend_id
+       WHERE f.user_id = ? AND f.friend_id = ?`, me.id, cleanText(partnerId, 32));
+  }
+  loadWatch(key, now) {
+    const row = this.first("SELECT data FROM watch_rooms WHERE room_key = ?", key);
+    if (row) { try { return JSON.parse(row.data); } catch { /* start fresh below */ } }
+    return Watch.newWatch(key, now);
+  }
+  saveWatch(w, now) {
+    this.run("INSERT OR REPLACE INTO watch_rooms (room_key, updated_at, data) VALUES (?, ?, ?)",
+      w.key, now, JSON.stringify(w));
+  }
+
+  // Asked about once a second by each phone: "what is the room doing?" Also says "I am here".
+  watchState(me, url) {
+    const partner = this.partnerFor(me, url.searchParams.get("partner"));
+    if (!partner) return fail(403, "You can only watch with your partner");
+    const now = Date.now();
+    const w = this.loadWatch(Watch.keyFor(me.id, partner.id), now);
+    const changed = Watch.heartbeat(w, me.id, {
+      fileName: url.searchParams.get("file"), fileSize: url.searchParams.get("size"),
+    }, now);
+    if (changed) this.saveWatch(w, now);
+    return json({ ok: true, ...Watch.view(w, me.id, partner.id, now) });
+  }
+
+  watchEvent(me, body) {
+    if (!this.allow("wevent:" + me.id, 60, 90)) return fail(429, "Slow down a little");
+    const partner = this.partnerFor(me, body.partnerId);
+    if (!partner) return fail(403, "You can only watch with your partner");
+    const now = Date.now();
+    const w = this.loadWatch(Watch.keyFor(me.id, partner.id), now);
+    const res = Watch.applyEvent(w, me.id, body, now);
+    if (res.error) return fail(400, res.error);
+    this.saveWatch(w, now);
+    return json({ ok: true, ...Watch.view(w, me.id, partner.id, now) });
+  }
+
   deleteMe(me) {
     this.run("DELETE FROM games WHERE host_id = ? OR guest_id = ?", me.id, me.id);
     this.run("DELETE FROM presence WHERE user_id = ?", me.id);
+    this.run("DELETE FROM watch_rooms WHERE room_key LIKE ?", "%" + me.id + "%");
     this.run("DELETE FROM friends WHERE user_id = ? OR friend_id = ?", me.id, me.id);
     this.run("DELETE FROM blocks WHERE user_id = ? OR blocked_id = ?", me.id, me.id);
     this.run("DELETE FROM pair_codes WHERE user_id = ?", me.id);
