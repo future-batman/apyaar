@@ -206,6 +206,49 @@ class NudgeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun rename(newName: String) {
+        val token = auth() ?: return
+        val uid = Session.userId(context) ?: return
+        val clean = newName.trim()
+        if (clean.isEmpty() || busy) return
+        busy = true
+        viewModelScope.launch {
+            val r = Api.call("POST", "/profile", token, JSONObject().put("name", clean))
+            if (r.ok) {
+                val saved = r.json.optString("name", clean)
+                Session.save(context, uid, token, saved)
+                myName = saved
+                status = "Name saved"
+            } else {
+                status = r.error
+            }
+            busy = false
+        }
+    }
+
+    fun deleteAccount() {
+        val token = auth() ?: return
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            val r = Api.call("DELETE", "/me", token)
+            if (r.ok) {
+                Session.clear(context)
+                registered = false
+                myName = ""
+                friends = emptyList()
+                blocked = emptyList()
+                history = emptyList()
+                pairCode = null
+                selectedFriendId = null
+                status = "Your account was deleted."
+            } else {
+                status = r.error
+            }
+            busy = false
+        }
+    }
+
     fun unfriend(id: String) {
         simpleAction("/unfriend", JSONObject().put("friendId", id), "Friend removed")
     }

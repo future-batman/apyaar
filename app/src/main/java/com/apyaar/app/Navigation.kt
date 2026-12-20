@@ -1,5 +1,8 @@
 package com.apyaar.app
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
@@ -7,7 +10,21 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -38,6 +55,7 @@ enum class Destination(
     PROFILE("profile", "Profile", Icons.Filled.Person)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ApyaarApp() {
     val navController = rememberNavController()
@@ -54,24 +72,60 @@ fun ApyaarApp() {
             wasBusy = busy
         }
     }
+    // One Nudge helper shared by the Nudge tab, the Profile tab and the heart icon at the top.
+    val nudgeVm: NudgeViewModel = viewModel()
+    var showCast by remember { mutableStateOf(false) }
+    var showNudge by remember { mutableStateOf(false) }
+
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
+    fun goTo(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    val casting = castHub.active != null
+
     Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text("APYAAR", fontWeight = FontWeight.Bold)
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.primary
+                ),
+                actions = {
+                    IconButton(onClick = { showNudge = true }) {
+                        Icon(
+                            Icons.Filled.Favorite,
+                            contentDescription = "Send a nudge",
+                            tint = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    IconButton(onClick = { showCast = true }) {
+                        Icon(
+                            if (casting) Icons.Filled.CastConnected else Icons.Filled.Cast,
+                            contentDescription = "Cast to TV",
+                            tint = if (casting) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+            )
+        },
         bottomBar = {
             NavigationBar {
                 Destination.entries.forEach { dest ->
                     NavigationBarItem(
                         selected = currentRoute == dest.route,
-                        onClick = {
-                            navController.navigate(dest.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onClick = { goTo(dest.route) },
                         icon = { Icon(dest.icon, contentDescription = dest.label) },
                         label = { Text(dest.label) }
                     )
@@ -84,15 +138,47 @@ fun ApyaarApp() {
             startDestination = Destination.HOME.route,
             modifier = Modifier.padding(padding)
         ) {
-            composable(Destination.HOME.route) { HomeScreen() }
-            composable(Destination.WATCH.route) { CastScreen(castHub) }
-            composable(Destination.NUDGE.route) { NudgeScreen() }
+            composable(Destination.HOME.route) {
+                HomeScreen(
+                    onCast = { showCast = true },
+                    onNudge = { showNudge = true },
+                    onWatch = { goTo(Destination.WATCH.route) },
+                    onGames = { goTo(Destination.GAMES.route) }
+                )
+            }
+            composable(Destination.WATCH.route) { WatchScreen(onCast = { showCast = true }) }
+            composable(Destination.NUDGE.route) { NudgeScreen(nudgeVm) }
             composable(Destination.GAMES.route) {
                 PlaceholderScreen("Games Arcade", "Multiplayer games are coming soon")
             }
             composable(Destination.PROFILE.route) {
-                PlaceholderScreen("Profile", "Settings and friends are coming soon")
+                ProfileScreen(nudgeVm, onOpenNudgeTab = { goTo(Destination.NUDGE.route) })
             }
+        }
+    }
+
+    if (showCast) {
+        ModalBottomSheet(
+            onDismissRequest = { showCast = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f)) {
+                CastScreen(castHub)
+            }
+        }
+    }
+    if (showNudge) {
+        ModalBottomSheet(
+            onDismissRequest = { showNudge = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            QuickNudgeSheet(
+                vm = nudgeVm,
+                onOpenNudgeTab = {
+                    showNudge = false
+                    goTo(Destination.NUDGE.route)
+                }
+            )
         }
     }
 }
