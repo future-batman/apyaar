@@ -132,3 +132,18 @@ test("view never exposes more than needed and includes both names", () => {
   assert.equal("seen" in v, false);
   assert.equal("lastMoveId" in v, false);
 });
+
+test("a rematch is linked to the finished game so the other phone can follow it", () => {
+  const old = active();
+  R.leave(old, "A", NOW + 5); // any finished state will do
+  assert.equal(R.isOpen(old), false);
+  const v = old.version;
+  R.linkRematch(old, "r2", NOW + 6);
+  assert.equal(old.nextRoomId, "r2");
+  assert.equal(old.version, v + 1); // the version changes, so polling phones pick it up
+  assert.equal(R.view(old, "B", NOW + 7).nextRoomId, "r2");
+});
+
+test("a game with no rematch has no nextRoomId", () => {
+  assert.equal(R.view(mk(), "A", NOW).nextRoomId, null);
+});
