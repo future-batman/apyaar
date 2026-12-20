@@ -437,6 +437,10 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Test the game rules (a failure here stops the deploy)
+        working-directory: server
+        run: node --test test/*.test.js
+
       - name: Deploy the server to Cloudflare
         working-directory: server
         shell: bash

@@ -27,6 +27,31 @@ class ApyaarMessagingService : FirebaseMessagingService() {
                 data["message"] ?: "Nudge",
                 parseVibration(data["vibration"])
             )
+            "game_invite" -> Notifier.show(
+                this,
+                "Game invitation",
+                (data["fromName"] ?: "Your partner") + " wants to play " + (data["title"] ?: "a game"),
+                longArrayOf(0, 150, 100, 150)
+            )
+            "game_response" -> Notifier.show(
+                this,
+                data["title"] ?: "Game",
+                (data["fromName"] ?: "Your partner") +
+                    if (data["accepted"] == "1") " accepted - the game is ready!" else " declined the invitation",
+                longArrayOf(0, 150)
+            )
+            "game_turn" -> Notifier.show(
+                this,
+                data["title"] ?: "Your turn",
+                (data["fromName"] ?: "Your partner") + " played. It's your turn!",
+                longArrayOf(0, 120)
+            )
+            "game_left" -> Notifier.show(
+                this,
+                data["title"] ?: "Game",
+                (data["fromName"] ?: "Your partner") + " left the game",
+                null
+            )
             "paired" -> Notifier.show(
                 this,
                 "New friend!",

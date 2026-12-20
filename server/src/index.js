@@ -3,6 +3,8 @@
 // so every action is processed one at a time and the data stays consistent.
 import { DurableObject } from "cloudflare:workers";
 import { sendFcm } from "./fcm.js";
+import { GAMES } from "./games/engine.js";
+import * as Room from "./games/room.js";
 
 export default {
   async fetch(request, env) {
@@ -66,6 +68,11 @@ export class Hub extends DurableObject {
       CREATE TABLE IF NOT EXISTS nudges (
         id INTEGER PRIMARY KEY AUTOINCREMENT, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
         message TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS games (
+        id TEXT PRIMARY KEY, host_id TEXT NOT NULL, guest_id TEXT NOT NULL,
+        status TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS games_host ON games (host_id, updated_at);
+      CREATE INDEX IF NOT EXISTS games_guest ON games (guest_id, updated_at);
       CREATE TABLE IF NOT EXISTS rate (
         key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);
     `);
@@ -125,6 +132,13 @@ export class Hub extends DurableObject {
         case "POST /unblock": return this.unblock(me, body);
         case "POST /nudge": return this.nudge(me, body);
         case "GET /history": return this.history(me);
+        case "POST /game/create": return this.gameCreate(me, body);
+        case "POST /game/respond": return this.gameRespond(me, body);
+        case "POST /game/cancel": return this.gameCancel(me, body);
+        case "POST /game/move": return this.gameMove(me, body);
+        case "POST /game/leave": return this.gameLeave(me, body);
+        case "GET /game/state": return this.gameState(me, url);
+        case "GET /game/list": return this.gameList(me);
         case "DELETE /me": return this.deleteMe(me);
         default: return fail(404, "Not found");
       }
@@ -274,7 +288,159 @@ export class Hub extends DurableObject {
     });
   }
 
+  // ---- Games -------------------------------------------------------------------------
+
+  loadRoom(id) {
+    const row = this.first("SELECT data FROM games WHERE id = ?", id);
+    if (!row) return null;
+    try { return JSON.parse(row.data); } catch { return null; }
+  }
+  saveRoom(room) {
+    this.run(
+      `INSERT OR REPLACE INTO games (id, host_id, guest_id, status, updated_at, data) VALUES (?, ?, ?, ?, ?, ?)`,
+      room.id, room.hostId, room.guestId, room.status, room.updatedAt, JSON.stringify(room));
+  }
+  namesFor(room) {
+    const names = {};
+    for (const id of [room.hostId, room.guestId]) {
+      const u = this.first("SELECT name FROM users WHERE id = ?", id);
+      if (u) names[id] = u.name;
+    }
+    return names;
+  }
+  // The room, only if this user is one of its two players. Applies expiry.
+  roomFor(me, id) {
+    const room = this.loadRoom(cleanText(id, 40));
+    if (!room || !Room.isMember(room, me.id)) return null;
+    const now = Math.floor(Date.now() / 1000);
+    if (Room.expire(room, now)) this.saveRoom(room);
+    return room;
+  }
+  roomJson(room, me) {
+    const now = Math.floor(Date.now() / 1000);
+    return Room.view(room, me.id, now, this.namesFor(room));
+  }
+  async pushTo(userId, data) {
+    const u = this.first("SELECT id, fcm_token FROM users WHERE id = ?", userId);
+    if (!u || !u.fcm_token) return;
+    const r = await sendFcm(this.env, u.fcm_token, data);
+    if (r.gone) this.run("UPDATE users SET fcm_token = NULL WHERE id = ?", u.id);
+  }
+
+  async gameCreate(me, body) {
+    if (!this.allow("gcreate:" + me.id, 3600, 30)) return fail(429, "Too many game invitations. Try again later.");
+    const game = cleanText(body.game, 30);
+    if (!GAMES[game]) return fail(400, "Unknown game");
+    const friendId = cleanText(body.friendId, 32);
+    const friend = this.first(
+      `SELECT u.id, u.name FROM friends f JOIN users u ON u.id = f.friend_id
+       WHERE f.user_id = ? AND f.friend_id = ?`, me.id, friendId);
+    if (!friend) return fail(403, "You can only play with your friends");
+    const now = Math.floor(Date.now() / 1000);
+    // One open invitation per pair and game: cancel older ones.
+    for (const r of this.rows("SELECT id FROM games WHERE status = 'invited' AND host_id = ? AND guest_id = ?", me.id, friend.id)) {
+      const old = this.loadRoom(r.id);
+      if (old && old.game === game && Room.cancel(old, me.id, now).room) this.saveRoom(old);
+    }
+    const made = Room.newRoom({ id: randomHex(8), game, hostId: me.id, guestId: friend.id, options: body.options, now });
+    if (made.error) return fail(400, made.error);
+    this.saveRoom(made.room);
+    this.run(`DELETE FROM games WHERE id IN (SELECT id FROM games WHERE (host_id = ? OR guest_id = ?)
+              AND status NOT IN ('invited','active') ORDER BY updated_at DESC LIMIT -1 OFFSET 50)`, me.id, me.id);
+    await this.pushTo(friend.id, {
+      type: "game_invite", roomId: made.room.id, game, title: GAMES[game].title, fromId: me.id, fromName: me.name,
+    });
+    return json({ ok: true, room: this.roomJson(made.room, me) });
+  }
+
+  async gameRespond(me, body) {
+    const room = this.roomFor(me, body.roomId);
+    if (!room) return fail(404, "Game not found");
+    const now = Math.floor(Date.now() / 1000);
+    const res = Room.respond(room, me.id, body.accept === true, now);
+    if (res.error) return fail(res.status, res.error);
+    this.saveRoom(room);
+    await this.pushTo(room.hostId, {
+      type: "game_response", roomId: room.id, title: GAMES[room.game].title,
+      accepted: body.accept === true ? "1" : "0", fromName: me.name,
+    });
+    return json({ ok: true, room: this.roomJson(room, me) });
+  }
+
+  gameCancel(me, body) {
+    const room = this.roomFor(me, body.roomId);
+    if (!room) return fail(404, "Game not found");
+    const res = Room.cancel(room, me.id, Math.floor(Date.now() / 1000));
+    if (res.error) return fail(res.status, res.error);
+    this.saveRoom(room);
+    return json({ ok: true, room: this.roomJson(room, me) });
+  }
+
+  async gameMove(me, body) {
+    if (!this.allow("gmove:" + me.id, 60, 120)) return fail(429, "Slow down a little");
+    const room = this.roomFor(me, body.roomId);
+    if (!room) return fail(404, "Game not found");
+    const now = Math.floor(Date.now() / 1000);
+    const res = Room.move(room, me.id, body.moveId, body.baseVersion, body.move, now);
+    if (res.error) {
+      // A stale move gets the latest game so the app can catch up at once.
+      return json({ ok: false, error: res.error, stale: !!res.stale, room: res.stale ? this.roomJson(room, me) : undefined }, res.status);
+    }
+    if (!res.duplicate) {
+      this.saveRoom(room);
+      const waiting = room.status === "active" ? GAMES[room.game].waitingOn(room.state) : null;
+      const opp = Room.opponentOf(room, me.id);
+      // Tell the other player it is their turn, unless they are looking at the game right now.
+      if (waiting === opp && !Room.peerOnline(room, me.id, now)) {
+        await this.pushTo(opp, {
+          type: "game_turn", roomId: room.id, title: GAMES[room.game].title, fromName: me.name,
+        });
+      }
+    }
+    return json({ ok: true, room: this.roomJson(room, me) });
+  }
+
+  async gameLeave(me, body) {
+    const room = this.roomFor(me, body.roomId);
+    if (!room) return fail(404, "Game not found");
+    const res = Room.leave(room, me.id, Math.floor(Date.now() / 1000));
+    if (res.error) return fail(res.status, res.error);
+    this.saveRoom(room);
+    await this.pushTo(Room.opponentOf(room, me.id), {
+      type: "game_left", roomId: room.id, title: GAMES[room.game].title, fromName: me.name,
+    });
+    return json({ ok: true, room: this.roomJson(room, me) });
+  }
+
+  gameState(me, url) {
+    const room = this.roomFor(me, url.searchParams.get("room"));
+    if (!room) return fail(404, "Game not found");
+    const now = Math.floor(Date.now() / 1000);
+    if (Room.touch(room, me.id, now)) this.saveRoom(room);
+    const since = Number(url.searchParams.get("since") || 0);
+    if (since === room.version) {
+      // Nothing new: keep the answer tiny.
+      return json({ ok: true, unchanged: true, version: room.version, peerOnline: Room.peerOnline(room, me.id, now) });
+    }
+    return json({ ok: true, room: this.roomJson(room, me) });
+  }
+
+  gameList(me) {
+    const now = Math.floor(Date.now() / 1000);
+    const rows = this.rows(
+      "SELECT id FROM games WHERE host_id = ? OR guest_id = ? ORDER BY updated_at DESC LIMIT 40", me.id, me.id);
+    const rooms = [];
+    for (const r of rows) {
+      const room = this.loadRoom(r.id);
+      if (!room) continue;
+      if (Room.expire(room, now)) this.saveRoom(room);
+      rooms.push(Room.view(room, me.id, now, this.namesFor(room)));
+    }
+    return json({ ok: true, rooms });
+  }
+
   deleteMe(me) {
+    this.run("DELETE FROM games WHERE host_id = ? OR guest_id = ?", me.id, me.id);
     this.run("DELETE FROM friends WHERE user_id = ? OR friend_id = ?", me.id, me.id);
     this.run("DELETE FROM blocks WHERE user_id = ? OR blocked_id = ?", me.id, me.id);
     this.run("DELETE FROM pair_codes WHERE user_id = ?", me.id);

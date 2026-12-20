@@ -74,6 +74,7 @@ fun ApyaarApp() {
     }
     // One Nudge helper shared by the Nudge tab, the Profile tab and the heart icon at the top.
     val nudgeVm: NudgeViewModel = viewModel()
+    val gameVm: GameViewModel = viewModel()
     var showCast by remember { mutableStateOf(false) }
     var showNudge by remember { mutableStateOf(false) }
 
@@ -148,9 +149,7 @@ fun ApyaarApp() {
             }
             composable(Destination.WATCH.route) { WatchScreen(onCast = { showCast = true }) }
             composable(Destination.NUDGE.route) { NudgeScreen(nudgeVm) }
-            composable(Destination.GAMES.route) {
-                PlaceholderScreen("Games Arcade", "Multiplayer games are coming soon")
-            }
+            composable(Destination.GAMES.route) { ArcadeScreen(nudgeVm, gameVm) }
             composable(Destination.PROFILE.route) {
                 ProfileScreen(nudgeVm, onOpenNudgeTab = { goTo(Destination.NUDGE.route) })
             }
