@@ -1,0 +1,1506 @@
+name: APYAAR update 3
+
+on:
+  push:
+    paths:
+      - ".github/workflows/apyaar-update-3.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Get the repository
+        uses: actions/checkout@v4
+
+      - name: Add update 3 - new look, top icons, profile (first run only)
+        run: |
+          if [ -f .apyaar-update-3 ]; then
+            echo "Update 3 already added - skipping."
+            exit 0
+          fi
+          mkdir -p "$(dirname 'app/build.gradle.kts')"
+          cat > 'app/build.gradle.kts' <<'APYAAR_EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+
+          // The Firebase file is added by the build (from a GitHub secret). Only use it if present.
+          if (file("google-services.json").exists()) {
+              apply(plugin = "com.google.gms.google-services")
+          }
+
+          android {
+              namespace = "com.apyaar.app"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.apyaar.app"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 3
+                  versionName = "0.4.0"
+                  buildConfigField("String", "SERVER_URL", "\"https://apyaar-server.paraskamboj3813.workers.dev\"")
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+              buildFeatures {
+                  compose = true
+                  buildConfig = true
+              }
+          }
+
+          dependencies {
+              implementation(project(":castcore"))
+              implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+              implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+              implementation("androidx.core:core-ktx:1.15.0")
+              implementation("androidx.activity:activity-compose:1.9.3")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+              implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+              implementation("androidx.navigation:navigation-compose:2.8.5")
+              implementation("com.google.firebase:firebase-messaging")
+          }
+          APYAAR_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/apyaar/app/Navigation.kt')"
+          cat > 'app/src/main/java/com/apyaar/app/Navigation.kt' <<'APYAAR_EOF'
+          package com.apyaar.app
+
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.fillMaxHeight
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.Favorite
+          import androidx.compose.material.icons.filled.Home
+          import androidx.compose.material.icons.filled.Person
+          import androidx.compose.material.icons.filled.PlayCircle
+          import androidx.compose.material.icons.filled.SportsEsports
+          import androidx.compose.material.icons.filled.Cast
+          import androidx.compose.material.icons.filled.CastConnected
+          import androidx.compose.material3.ExperimentalMaterial3Api
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.IconButton
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.ModalBottomSheet
+          import androidx.compose.material3.TopAppBar
+          import androidx.compose.material3.TopAppBarDefaults
+          import androidx.compose.material3.rememberModalBottomSheetState
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.lifecycle.viewmodel.compose.viewModel
+          import androidx.compose.material3.NavigationBar
+          import androidx.compose.material3.NavigationBarItem
+          import androidx.compose.material3.Scaffold
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.snapshotFlow
+          import androidx.compose.ui.platform.LocalContext
+          import com.apyaar.castcore.dlna.CastStatus
+          import androidx.compose.runtime.getValue
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.vector.ImageVector
+          import androidx.navigation.NavGraph.Companion.findStartDestination
+          import androidx.navigation.compose.NavHost
+          import androidx.navigation.compose.composable
+          import androidx.navigation.compose.currentBackStackEntryAsState
+          import androidx.navigation.compose.rememberNavController
+
+          enum class Destination(
+              val route: String,
+              val label: String,
+              val icon: ImageVector
+          ) {
+              HOME("home", "Home", Icons.Filled.Home),
+              WATCH("watch", "Watch", Icons.Filled.PlayCircle),
+              NUDGE("nudge", "Nudge", Icons.Filled.Favorite),
+              GAMES("games", "Games", Icons.Filled.SportsEsports),
+              PROFILE("profile", "Profile", Icons.Filled.Person)
+          }
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun ApyaarApp() {
+              val navController = rememberNavController()
+              // One casting hub for the whole app (it lives in ApyaarApplication), so a TV stays
+              // connected when you change tabs, rotate the phone or leave the app.
+              val context = LocalContext.current
+              val castHub = (context.applicationContext as ApyaarApplication).castHub
+              // When casting starts, start the background service that keeps it alive.
+              LaunchedEffect(castHub) {
+                  var wasBusy = false
+                  snapshotFlow { castHub.active?.status }.collect { status ->
+                      val busy = status == CastStatus.LOADING || status == CastStatus.PLAYING || status == CastStatus.PAUSED
+                      if (busy && !wasBusy) CastService.start(context)
+                      wasBusy = busy
+                  }
+              }
+              // One Nudge helper shared by the Nudge tab, the Profile tab and the heart icon at the top.
+              val nudgeVm: NudgeViewModel = viewModel()
+              var showCast by remember { mutableStateOf(false) }
+              var showNudge by remember { mutableStateOf(false) }
+
+              val backStackEntry by navController.currentBackStackEntryAsState()
+              val currentRoute = backStackEntry?.destination?.route
+
+              fun goTo(route: String) {
+                  navController.navigate(route) {
+                      popUpTo(navController.graph.findStartDestination().id) {
+                          saveState = true
+                      }
+                      launchSingleTop = true
+                      restoreState = true
+                  }
+              }
+
+              val casting = castHub.active != null
+
+              Scaffold(
+                  topBar = {
+                      TopAppBar(
+                          title = {
+                              Text("APYAAR", fontWeight = FontWeight.Bold)
+                          },
+                          colors = TopAppBarDefaults.topAppBarColors(
+                              containerColor = MaterialTheme.colorScheme.background,
+                              titleContentColor = MaterialTheme.colorScheme.primary
+                          ),
+                          actions = {
+                              IconButton(onClick = { showNudge = true }) {
+                                  Icon(
+                                      Icons.Filled.Favorite,
+                                      contentDescription = "Send a nudge",
+                                      tint = MaterialTheme.colorScheme.tertiary
+                                  )
+                              }
+                              IconButton(onClick = { showCast = true }) {
+                                  Icon(
+                                      if (casting) Icons.Filled.CastConnected else Icons.Filled.Cast,
+                                      contentDescription = "Cast to TV",
+                                      tint = if (casting) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary
+                                  )
+                              }
+                          }
+                      )
+                  },
+                  bottomBar = {
+                      NavigationBar {
+                          Destination.entries.forEach { dest ->
+                              NavigationBarItem(
+                                  selected = currentRoute == dest.route,
+                                  onClick = { goTo(dest.route) },
+                                  icon = { Icon(dest.icon, contentDescription = dest.label) },
+                                  label = { Text(dest.label) }
+                              )
+                          }
+                      }
+                  }
+              ) { padding ->
+                  NavHost(
+                      navController = navController,
+                      startDestination = Destination.HOME.route,
+                      modifier = Modifier.padding(padding)
+                  ) {
+                      composable(Destination.HOME.route) {
+                          HomeScreen(
+                              onCast = { showCast = true },
+                              onNudge = { showNudge = true },
+                              onWatch = { goTo(Destination.WATCH.route) },
+                              onGames = { goTo(Destination.GAMES.route) }
+                          )
+                      }
+                      composable(Destination.WATCH.route) { WatchScreen(onCast = { showCast = true }) }
+                      composable(Destination.NUDGE.route) { NudgeScreen(nudgeVm) }
+                      composable(Destination.GAMES.route) {
+                          PlaceholderScreen("Games Arcade", "Multiplayer games are coming soon")
+                      }
+                      composable(Destination.PROFILE.route) {
+                          ProfileScreen(nudgeVm, onOpenNudgeTab = { goTo(Destination.NUDGE.route) })
+                      }
+                  }
+              }
+
+              if (showCast) {
+                  ModalBottomSheet(
+                      onDismissRequest = { showCast = false },
+                      sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                  ) {
+                      Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f)) {
+                          CastScreen(castHub)
+                      }
+                  }
+              }
+              if (showNudge) {
+                  ModalBottomSheet(
+                      onDismissRequest = { showNudge = false },
+                      sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                  ) {
+                      QuickNudgeSheet(
+                          vm = nudgeVm,
+                          onOpenNudgeTab = {
+                              showNudge = false
+                              goTo(Destination.NUDGE.route)
+                          }
+                      )
+                  }
+              }
+          }
+          APYAAR_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/apyaar/app/NudgeScreen.kt')"
+          cat > 'app/src/main/java/com/apyaar/app/NudgeScreen.kt' <<'APYAAR_EOF'
+          package com.apyaar.app
+
+          import android.content.Intent
+          import android.text.format.DateUtils
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.ExperimentalLayoutApi
+          import androidx.compose.foundation.layout.FlowRow
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.width
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.text.KeyboardOptions
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.Favorite
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.Button
+          import androidx.compose.material3.Card
+          import androidx.compose.material3.CardDefaults
+          import androidx.compose.material3.FilterChip
+          import androidx.compose.material3.HorizontalDivider
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedButton
+          import androidx.compose.material3.OutlinedTextField
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalClipboardManager
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.AnnotatedString
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.input.KeyboardCapitalization
+          import androidx.compose.ui.unit.dp
+          import androidx.lifecycle.viewmodel.compose.viewModel
+
+          internal class Confirm(val title: String, val text: String, val action: () -> Unit)
+
+          /** The full Nudge tab: your profile, adding friends, sending nudges and history. */
+          @OptIn(ExperimentalLayoutApi::class)
+          @Composable
+          fun NudgeScreen(vm: NudgeViewModel = viewModel()) {
+              val context = LocalContext.current
+              val clipboard = LocalClipboardManager.current
+              var nameInput by remember { mutableStateOf("") }
+              var pairInput by remember { mutableStateOf("") }
+              var confirm by remember { mutableStateOf<Confirm?>(null) }
+
+              LaunchedEffect(Unit) { vm.refresh() }
+
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                  Text(
+                      "Nudge",
+                      style = MaterialTheme.typography.headlineMedium,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.primary
+                  )
+
+                  if (!vm.registered) {
+                      Card(
+                          modifier = Modifier.fillMaxWidth(),
+                          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+                      ) {
+                          Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                              Icon(Icons.Filled.Favorite, contentDescription = null, tint = ApyaarPink)
+                              Text(
+                                  "Create your profile",
+                                  style = MaterialTheme.typography.titleLarge,
+                                  fontWeight = FontWeight.Bold
+                              )
+                              Text(
+                                  "Choose the name your friends will see. There is no email or password. " +
+                                      "Your profile is kept safely on this phone."
+                              )
+                              OutlinedTextField(
+                                  value = nameInput,
+                                  onValueChange = { nameInput = it.take(30) },
+                                  label = { Text("Your name") },
+                                  singleLine = true,
+                                  modifier = Modifier.fillMaxWidth()
+                              )
+                              Button(
+                                  onClick = { vm.register(nameInput) },
+                                  enabled = !vm.busy && nameInput.isNotBlank()
+                              ) { Text(if (vm.busy) "Please wait..." else "Create profile") }
+                          }
+                      }
+                      vm.status?.let { Text(it, color = MaterialTheme.colorScheme.tertiary) }
+                  } else {
+                      Card(modifier = Modifier.fillMaxWidth()) {
+                          Row(
+                              modifier = Modifier.padding(16.dp),
+                              verticalAlignment = Alignment.CenterVertically
+                          ) {
+                              Avatar(vm.myName, 48.dp)
+                              Spacer(Modifier.width(12.dp))
+                              Column(modifier = Modifier.weight(1f)) {
+                                  Text(vm.myName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                  Text(
+                                      "Your APYAAR profile - change it in the Profile tab",
+                                      style = MaterialTheme.typography.bodySmall,
+                                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                                  )
+                              }
+                              TextButton(onClick = { vm.refresh() }) { Text("Refresh") }
+                          }
+                      }
+
+                      Card(modifier = Modifier.fillMaxWidth()) {
+                          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                              Text("Add a friend", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                              Text(
+                                  "1. Make a code and send it to your friend.\n2. Your friend types it on their phone.",
+                                  style = MaterialTheme.typography.bodyMedium
+                              )
+                              Button(onClick = { vm.makeCode() }, enabled = !vm.busy) { Text("Make my pairing code") }
+                              val code = vm.pairCode
+                              if (code != null) {
+                                  Text(
+                                      code,
+                                      style = MaterialTheme.typography.displaySmall,
+                                      fontWeight = FontWeight.Bold,
+                                      color = MaterialTheme.colorScheme.primary
+                                  )
+                                  Text(
+                                      "It works for 24 hours, once.",
+                                      style = MaterialTheme.typography.bodySmall,
+                                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                                  )
+                                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                      OutlinedButton(onClick = { clipboard.setText(AnnotatedString(code)) }) { Text("Copy") }
+                                      OutlinedButton(onClick = {
+                                          val send = Intent(Intent.ACTION_SEND).apply {
+                                              type = "text/plain"
+                                              putExtra(Intent.EXTRA_TEXT, "Pair with me on APYAAR! My code is $code")
+                                          }
+                                          context.startActivity(Intent.createChooser(send, "Share your code"))
+                                      }) { Text("Share") }
+                                  }
+                              }
+                              HorizontalDivider()
+                              Text("Got a code from a friend?", style = MaterialTheme.typography.bodyMedium)
+                              OutlinedTextField(
+                                  value = pairInput,
+                                  onValueChange = { pairInput = it.take(8) },
+                                  label = { Text("Friend's code") },
+                                  singleLine = true,
+                                  keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                                  modifier = Modifier.fillMaxWidth()
+                              )
+                              Button(
+                                  onClick = { vm.pair(pairInput); pairInput = "" },
+                                  enabled = !vm.busy && pairInput.isNotBlank()
+                              ) { Text("Pair") }
+                          }
+                      }
+
+                      Card(modifier = Modifier.fillMaxWidth()) {
+                          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                              Text("Send a nudge", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                              NudgeComposer(vm) { confirm = it }
+                          }
+                      }
+
+                      vm.status?.let { Text(it, color = MaterialTheme.colorScheme.tertiary) }
+
+                      Card(modifier = Modifier.fillMaxWidth()) {
+                          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                              Text("Recent nudges", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                              if (vm.history.isEmpty()) {
+                                  Text("Nothing yet.")
+                              } else {
+                                  vm.history.take(10).forEach { h ->
+                                      val whenText = DateUtils.getRelativeTimeSpanString(
+                                          h.createdAtSec * 1000L,
+                                          System.currentTimeMillis(),
+                                          DateUtils.MINUTE_IN_MILLIS
+                                      ).toString()
+                                      val who = if (h.sent) "To ${h.otherName}" else "From ${h.otherName}"
+                                      Text("$who: ${h.message}  ($whenText)")
+                                  }
+                              }
+                          }
+                      }
+
+                      if (vm.blocked.isNotEmpty()) {
+                          Card(modifier = Modifier.fillMaxWidth()) {
+                              Column(modifier = Modifier.padding(16.dp)) {
+                                  Text("Blocked", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                  vm.blocked.forEach { b ->
+                                      Row(
+                                          modifier = Modifier.fillMaxWidth(),
+                                          horizontalArrangement = Arrangement.SpaceBetween,
+                                          verticalAlignment = Alignment.CenterVertically
+                                      ) {
+                                          Text(b.name)
+                                          TextButton(onClick = { vm.unblock(b.id) }) { Text("Unblock") }
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+
+              val pending = confirm
+              if (pending != null) {
+                  AlertDialog(
+                      onDismissRequest = { confirm = null },
+                      title = { Text(pending.title) },
+                      text = { Text(pending.text) },
+                      confirmButton = {
+                          TextButton(onClick = { pending.action(); confirm = null }) { Text("Yes") }
+                      },
+                      dismissButton = {
+                          TextButton(onClick = { confirm = null }) { Text("Cancel") }
+                      }
+                  )
+              }
+          }
+
+          /**
+           * Pick a friend, a message and a vibration, then send. Used in the Nudge tab and in the
+           * quick-nudge sheet that opens from the heart icon at the top of every screen.
+           * If [onConfirm] is null, the Unfriend and Block buttons are hidden.
+           */
+          @OptIn(ExperimentalLayoutApi::class)
+          @Composable
+          internal fun NudgeComposer(vm: NudgeViewModel, onConfirm: ((Confirm) -> Unit)?) {
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  if (vm.friends.isEmpty()) {
+                      Text("You have no friends here yet. Pair with a friend using a code, then they will show up here.")
+                      return@Column
+                  }
+                  Text("To:", style = MaterialTheme.typography.labelLarge)
+                  FlowRow(
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalArrangement = Arrangement.spacedBy(8.dp)
+                  ) {
+                      vm.friends.forEach { f ->
+                          FilterChip(
+                              selected = vm.selectedFriendId == f.id,
+                              onClick = { vm.selectedFriendId = f.id },
+                              label = { Text(f.name) }
+                          )
+                      }
+                  }
+                  val selected = vm.friends.firstOrNull { it.id == vm.selectedFriendId }
+                  if (selected != null && onConfirm != null) {
+                      Row {
+                          TextButton(onClick = {
+                              onConfirm(
+                                  Confirm(
+                                      "Remove ${selected.name}?",
+                                      "You can pair again later with a new code."
+                                  ) { vm.unfriend(selected.id) }
+                              )
+                          }) { Text("Unfriend") }
+                          TextButton(onClick = {
+                              onConfirm(
+                                  Confirm(
+                                      "Block ${selected.name}?",
+                                      "They will not be able to nudge you or pair with you."
+                                  ) { vm.block(selected.id) }
+                              )
+                          }) { Text("Block") }
+                      }
+                  }
+                  Text("Message:", style = MaterialTheme.typography.labelLarge)
+                  FlowRow(
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalArrangement = Arrangement.spacedBy(8.dp)
+                  ) {
+                      PRESET_MESSAGES.forEach { m ->
+                          FilterChip(
+                              selected = vm.message == m,
+                              onClick = { vm.message = m },
+                              label = { Text(m) }
+                          )
+                      }
+                  }
+                  OutlinedTextField(
+                      value = vm.message,
+                      onValueChange = { vm.message = it.take(100) },
+                      label = { Text("Or write your own") },
+                      modifier = Modifier.fillMaxWidth()
+                  )
+                  Text("Vibration:", style = MaterialTheme.typography.labelLarge)
+                  FlowRow(
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalArrangement = Arrangement.spacedBy(8.dp)
+                  ) {
+                      VIBRATION_PRESETS.forEachIndexed { i, p ->
+                          FilterChip(
+                              selected = vm.vibrationIndex == i,
+                              onClick = { vm.vibrationIndex = i },
+                              label = { Text(p.label) }
+                          )
+                      }
+                  }
+                  Button(
+                      onClick = { vm.send() },
+                      enabled = !vm.busy && vm.selectedFriendId != null && vm.message.isNotBlank()
+                  ) { Text(if (vm.busy) "Please wait..." else "Send nudge") }
+              }
+          }
+
+          /** The small sheet that opens from the heart icon, so you can nudge while watching or playing. */
+          @Composable
+          fun QuickNudgeSheet(vm: NudgeViewModel, onOpenNudgeTab: () -> Unit) {
+              LaunchedEffect(Unit) { vm.refresh() }
+              Column(
+                  modifier = Modifier
+                      .fillMaxWidth()
+                      .verticalScroll(rememberScrollState())
+                      .padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                  Text(
+                      "Send a nudge",
+                      style = MaterialTheme.typography.headlineSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.tertiary
+                  )
+                  if (!vm.registered) {
+                      Text("Create your profile first. There is no email or password.")
+                      Button(onClick = onOpenNudgeTab) { Text("Set up Nudge") }
+                  } else if (vm.friends.isEmpty()) {
+                      Text("You have no friends here yet. Pair with a friend using a code.")
+                      Button(onClick = onOpenNudgeTab) { Text("Add a friend") }
+                  } else {
+                      NudgeComposer(vm, null)
+                      vm.status?.let { Text(it, color = MaterialTheme.colorScheme.tertiary) }
+                  }
+              }
+          }
+          APYAAR_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/apyaar/app/NudgeViewModel.kt')"
+          cat > 'app/src/main/java/com/apyaar/app/NudgeViewModel.kt' <<'APYAAR_EOF'
+          package com.apyaar.app
+
+          import android.app.Application
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.setValue
+          import androidx.lifecycle.AndroidViewModel
+          import androidx.lifecycle.viewModelScope
+          import kotlinx.coroutines.launch
+          import org.json.JSONArray
+          import org.json.JSONObject
+
+          class FriendUi(val id: String, val name: String)
+
+          class HistoryUi(
+              val message: String,
+              val createdAtSec: Long,
+              val sent: Boolean,
+              val otherName: String
+          )
+
+          class VibrationPreset(val label: String, val pattern: List<Int>)
+
+          val VIBRATION_PRESETS = listOf(
+              VibrationPreset("Gentle", listOf(0, 250)),
+              VibrationPreset("Heartbeat", listOf(0, 120, 100, 120, 500, 120, 100, 120)),
+              VibrationPreset("Long buzz", listOf(0, 900))
+          )
+
+          val PRESET_MESSAGES = listOf(
+              "LOVE YOU", "MISS YOU", "HUG", "KISS",
+              "THINKING OF YOU", "CALL ME", "GOOD MORNING", "GOOD NIGHT"
+          )
+
+          class NudgeViewModel(app: Application) : AndroidViewModel(app) {
+
+              private val context: Application get() = getApplication()
+
+              var registered by mutableStateOf(Session.authToken(app) != null)
+              var myName by mutableStateOf(Session.name(app) ?: "")
+              var friends by mutableStateOf<List<FriendUi>>(emptyList())
+              var blocked by mutableStateOf<List<FriendUi>>(emptyList())
+              var history by mutableStateOf<List<HistoryUi>>(emptyList())
+              var pairCode by mutableStateOf<String?>(null)
+              var selectedFriendId by mutableStateOf<String?>(null)
+              var message by mutableStateOf("")
+              var vibrationIndex by mutableStateOf(1)
+              var busy by mutableStateOf(false)
+              var status by mutableStateOf<String?>(null)
+
+              private fun auth(): String? = Session.authToken(context)
+
+              init {
+                  if (registered) {
+                      viewModelScope.launch {
+                          val token = auth()
+                          val fcm = fetchFcmToken()
+                          if (token != null && fcm != null) {
+                              Session.saveFcmToken(context, fcm)
+                              Api.call("POST", "/token", token, JSONObject().put("fcmToken", fcm))
+                          }
+                          refresh()
+                      }
+                  }
+              }
+
+              fun register(name: String) {
+                  val clean = name.trim()
+                  if (clean.isEmpty() || busy) return
+                  busy = true
+                  status = null
+                  viewModelScope.launch {
+                      val fcm = fetchFcmToken()
+                      if (fcm != null) Session.saveFcmToken(context, fcm)
+                      val body = JSONObject().put("name", clean)
+                      if (fcm != null) body.put("fcmToken", fcm)
+                      val r = Api.call("POST", "/register", null, body)
+                      if (r.ok) {
+                          Session.save(
+                              context,
+                              r.json.getString("userId"),
+                              r.json.getString("authToken"),
+                              r.json.optString("name", clean)
+                          )
+                          myName = r.json.optString("name", clean)
+                          registered = true
+                          status = if (fcm == null) {
+                              "Signed up, but notifications are not ready yet. Check your internet and reopen the app."
+                          } else {
+                              "You're all set!"
+                          }
+                          refresh()
+                      } else {
+                          status = r.error
+                      }
+                      busy = false
+                  }
+              }
+
+              fun refresh() {
+                  val token = auth() ?: return
+                  viewModelScope.launch {
+                      val f = Api.call("GET", "/friends", token)
+                      if (f.code == 401) {
+                          handleSignedOut()
+                          return@launch
+                      }
+                      if (f.ok) {
+                          friends = parseUsers(f.json.optJSONArray("friends"))
+                          blocked = parseUsers(f.json.optJSONArray("blocked"))
+                          if (selectedFriendId != null && friends.none { it.id == selectedFriendId }) {
+                              selectedFriendId = null
+                          }
+                          if (selectedFriendId == null && friends.size == 1) {
+                              selectedFriendId = friends[0].id
+                          }
+                      }
+                      val h = Api.call("GET", "/history", token)
+                      if (h.ok) {
+                          val arr = h.json.optJSONArray("history") ?: JSONArray()
+                          history = (0 until arr.length()).map { i ->
+                              val o = arr.getJSONObject(i)
+                              HistoryUi(
+                                  o.optString("message"),
+                                  o.optLong("createdAt"),
+                                  o.optString("direction") == "sent",
+                                  o.optString("otherName")
+                              )
+                          }
+                      }
+                  }
+              }
+
+              private fun parseUsers(arr: JSONArray?): List<FriendUi> {
+                  if (arr == null) return emptyList()
+                  return (0 until arr.length()).map { i ->
+                      val o = arr.getJSONObject(i)
+                      FriendUi(o.getString("id"), o.optString("name"))
+                  }
+              }
+
+              private fun handleSignedOut() {
+                  Session.clear(context)
+                  registered = false
+                  friends = emptyList()
+                  blocked = emptyList()
+                  history = emptyList()
+                  status = "Please set up again."
+              }
+
+              fun makeCode() {
+                  val token = auth() ?: return
+                  if (busy) return
+                  busy = true
+                  viewModelScope.launch {
+                      val r = Api.call("POST", "/pair/code", token)
+                      if (r.ok) {
+                          pairCode = r.json.optString("code")
+                          status = null
+                      } else {
+                          status = r.error
+                      }
+                      busy = false
+                  }
+              }
+
+              fun pair(code: String) {
+                  val token = auth() ?: return
+                  val clean = code.trim()
+                  if (clean.isEmpty() || busy) return
+                  busy = true
+                  viewModelScope.launch {
+                      val r = Api.call("POST", "/pair", token, JSONObject().put("code", clean))
+                      if (r.ok) {
+                          val friend = r.json.optJSONObject("friend")
+                          status = "Paired with " + (friend?.optString("name") ?: "your friend") + "!"
+                          refresh()
+                      } else {
+                          status = r.error
+                      }
+                      busy = false
+                  }
+              }
+
+              fun send() {
+                  val token = auth() ?: return
+                  val to = selectedFriendId
+                  val text = message.trim()
+                  if (to == null || text.isEmpty() || busy) return
+                  busy = true
+                  viewModelScope.launch {
+                      val pattern = JSONArray()
+                      VIBRATION_PRESETS[vibrationIndex].pattern.forEach { pattern.put(it) }
+                      val body = JSONObject()
+                          .put("toId", to)
+                          .put("message", text)
+                          .put("vibration", pattern)
+                      val r = Api.call("POST", "/nudge", token, body)
+                      status = when {
+                          !r.ok -> r.error
+                          r.json.optBoolean("delivered", false) -> "Nudge sent!"
+                          else -> r.json.optString("reason", "Saved, but your friend's phone could not be reached.")
+                      }
+                      if (r.ok) refresh()
+                      busy = false
+                  }
+              }
+
+              fun rename(newName: String) {
+                  val token = auth() ?: return
+                  val uid = Session.userId(context) ?: return
+                  val clean = newName.trim()
+                  if (clean.isEmpty() || busy) return
+                  busy = true
+                  viewModelScope.launch {
+                      val r = Api.call("POST", "/profile", token, JSONObject().put("name", clean))
+                      if (r.ok) {
+                          val saved = r.json.optString("name", clean)
+                          Session.save(context, uid, token, saved)
+                          myName = saved
+                          status = "Name saved"
+                      } else {
+                          status = r.error
+                      }
+                      busy = false
+                  }
+              }
+
+              fun deleteAccount() {
+                  val token = auth() ?: return
+                  if (busy) return
+                  busy = true
+                  viewModelScope.launch {
+                      val r = Api.call("DELETE", "/me", token)
+                      if (r.ok) {
+                          Session.clear(context)
+                          registered = false
+                          myName = ""
+                          friends = emptyList()
+                          blocked = emptyList()
+                          history = emptyList()
+                          pairCode = null
+                          selectedFriendId = null
+                          status = "Your account was deleted."
+                      } else {
+                          status = r.error
+                      }
+                      busy = false
+                  }
+              }
+
+              fun unfriend(id: String) {
+                  simpleAction("/unfriend", JSONObject().put("friendId", id), "Friend removed")
+              }
+
+              fun block(id: String) {
+                  simpleAction("/block", JSONObject().put("userId", id), "Blocked")
+              }
+
+              fun unblock(id: String) {
+                  simpleAction("/unblock", JSONObject().put("userId", id), "Unblocked")
+              }
+
+              private fun simpleAction(path: String, body: JSONObject, done: String) {
+                  val token = auth() ?: return
+                  viewModelScope.launch {
+                      val r = Api.call("POST", path, token, body)
+                      status = if (r.ok) done else r.error
+                      refresh()
+                  }
+              }
+          }
+          APYAAR_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/apyaar/app/ProfileScreen.kt')"
+          cat > 'app/src/main/java/com/apyaar/app/ProfileScreen.kt' <<'APYAAR_EOF'
+          package com.apyaar.app
+
+          import android.content.Intent
+          import android.net.Uri
+          import android.provider.Settings
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.width
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.Button
+          import androidx.compose.material3.ButtonDefaults
+          import androidx.compose.material3.Card
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedButton
+          import androidx.compose.material3.OutlinedTextField
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.core.app.NotificationManagerCompat
+
+          @Composable
+          fun ProfileScreen(vm: NudgeViewModel, onOpenNudgeTab: () -> Unit) {
+              val context = LocalContext.current
+              var nameInput by remember(vm.myName) { mutableStateOf(vm.myName) }
+              var confirmDelete by remember { mutableStateOf(false) }
+              val notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                  Text(
+                      "Profile",
+                      style = MaterialTheme.typography.headlineMedium,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.primary
+                  )
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                          Text("Your account", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                          if (vm.registered) {
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  Avatar(vm.myName, 48.dp)
+                                  Spacer(Modifier.width(12.dp))
+                                  Column {
+                                      Text(vm.myName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                      Text(
+                                          "${vm.friends.size} friend(s)",
+                                          style = MaterialTheme.typography.bodySmall,
+                                          color = MaterialTheme.colorScheme.onSurfaceVariant
+                                      )
+                                  }
+                              }
+                              OutlinedTextField(
+                                  value = nameInput,
+                                  onValueChange = { nameInput = it.take(30) },
+                                  label = { Text("Name your friends see") },
+                                  singleLine = true,
+                                  modifier = Modifier.fillMaxWidth()
+                              )
+                              Button(
+                                  onClick = { vm.rename(nameInput) },
+                                  enabled = !vm.busy && nameInput.isNotBlank() && nameInput.trim() != vm.myName
+                              ) { Text("Save name") }
+                          } else {
+                              Text("You have not created a profile yet. It takes a few seconds and needs no email or password.")
+                              Button(onClick = onOpenNudgeTab) { Text("Create my profile") }
+                          }
+                          vm.status?.let { Text(it, color = MaterialTheme.colorScheme.tertiary) }
+                      }
+                  }
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                          Text("Notifications and battery", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                          Text(
+                              if (notificationsOn) "Notifications are ON for APYAAR."
+                              else "Notifications are OFF. You will not get nudges until you turn them on.",
+                              color = if (notificationsOn) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                          )
+                          OutlinedButton(onClick = {
+                              try {
+                                  context.startActivity(
+                                      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                          .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                  )
+                              } catch (e: Exception) {
+                                  // No settings screen available on this phone.
+                              }
+                          }) { Text("Open notification settings") }
+                          Text(
+                              "If nudges or casting stop when your phone is locked, set APYAAR's battery to " +
+                                  "Unrestricted in the app settings.",
+                              style = MaterialTheme.typography.bodySmall,
+                              color = MaterialTheme.colorScheme.onSurfaceVariant
+                          )
+                          OutlinedButton(onClick = {
+                              try {
+                                  context.startActivity(
+                                      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName))
+                                  )
+                              } catch (e: Exception) {
+                                  // No settings screen available on this phone.
+                              }
+                          }) { Text("Open app settings") }
+                      }
+                  }
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                          Text("Privacy", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                          Text(
+                              "Your videos stay on your phone and are never uploaded. " +
+                                  "Blocked people are listed in the Nudge tab, where you can unblock them.",
+                              style = MaterialTheme.typography.bodyMedium
+                          )
+                          if (vm.registered) {
+                              Button(
+                                  onClick = { confirmDelete = true },
+                                  colors = ButtonDefaults.buttonColors(
+                                      containerColor = MaterialTheme.colorScheme.error,
+                                      contentColor = MaterialTheme.colorScheme.onError
+                                  )
+                              ) { Text("Delete my account") }
+                          }
+                      }
+                  }
+
+                  Text(
+                      "APYAAR ${BuildConfig.VERSION_NAME}",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+              }
+
+              if (confirmDelete) {
+                  AlertDialog(
+                      onDismissRequest = { confirmDelete = false },
+                      title = { Text("Delete your account?") },
+                      text = {
+                          Text("This removes your profile, friends and nudge history from the server. It cannot be undone.")
+                      },
+                      confirmButton = {
+                          TextButton(onClick = { vm.deleteAccount(); confirmDelete = false }) { Text("Delete") }
+                      },
+                      dismissButton = {
+                          TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
+                      }
+                  )
+              }
+          }
+          APYAAR_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/apyaar/app/Screens.kt')"
+          cat > 'app/src/main/java/com/apyaar/app/Screens.kt' <<'APYAAR_EOF'
+          package com.apyaar.app
+
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.IntrinsicSize
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxHeight
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.Cast
+          import androidx.compose.material.icons.filled.Favorite
+          import androidx.compose.material.icons.filled.Groups
+          import androidx.compose.material.icons.filled.SportsEsports
+          import androidx.compose.material3.Card
+          import androidx.compose.material3.CardDefaults
+          import androidx.compose.material3.ExperimentalMaterial3Api
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.vector.ImageVector
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.Dp
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+
+          @Composable
+          fun HomeScreen(
+              onCast: () -> Unit,
+              onNudge: () -> Unit,
+              onWatch: () -> Unit,
+              onGames: () -> Unit
+          ) {
+              val context = LocalContext.current
+              val name = Session.name(context)
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(14.dp)
+              ) {
+                  Box(
+                      modifier = Modifier
+                          .fillMaxWidth()
+                          .clip(RoundedCornerShape(28.dp))
+                          .background(HeroGradient)
+                          .padding(24.dp)
+                  ) {
+                      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                          Text(
+                              if (name.isNullOrBlank()) "Welcome" else "Hi, $name",
+                              style = MaterialTheme.typography.titleMedium,
+                              color = Color.White.copy(alpha = 0.85f)
+                          )
+                          Text(
+                              "APYAAR",
+                              style = MaterialTheme.typography.displaySmall,
+                              fontWeight = FontWeight.Bold,
+                              color = Color.White
+                          )
+                          Text(
+                              "WATCH. NUDGE. PLAY.",
+                              style = MaterialTheme.typography.labelLarge,
+                              letterSpacing = 2.sp,
+                              color = Color.White
+                          )
+                          Spacer(Modifier.height(8.dp))
+                          Text(
+                              "Share the moment, even when you are apart.",
+                              style = MaterialTheme.typography.bodyMedium,
+                              color = Color.White.copy(alpha = 0.9f)
+                          )
+                      }
+                  }
+
+                  Text("Quick start", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                  Row(
+                      modifier = Modifier.height(IntrinsicSize.Min),
+                      horizontalArrangement = Arrangement.spacedBy(12.dp)
+                  ) {
+                      ActionTile(
+                          "Cast to TV", "Play a phone video on your TV",
+                          Icons.Filled.Cast, ApyaarBlue, onCast,
+                          Modifier.weight(1f).fillMaxHeight()
+                      )
+                      ActionTile(
+                          "Send a nudge", "Tell a friend you care",
+                          Icons.Filled.Favorite, ApyaarPink, onNudge,
+                          Modifier.weight(1f).fillMaxHeight()
+                      )
+                  }
+                  Row(
+                      modifier = Modifier.height(IntrinsicSize.Min),
+                      horizontalArrangement = Arrangement.spacedBy(12.dp)
+                  ) {
+                      ActionTile(
+                          "Watch with friends", "Create or join a room",
+                          Icons.Filled.Groups, ApyaarViolet, onWatch,
+                          Modifier.weight(1f).fillMaxHeight()
+                      )
+                      ActionTile(
+                          "Games", "Play with a friend",
+                          Icons.Filled.SportsEsports, ApyaarAmber, onGames,
+                          Modifier.weight(1f).fillMaxHeight()
+                      )
+                  }
+              }
+          }
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          private fun ActionTile(
+              title: String,
+              subtitle: String,
+              icon: ImageVector,
+              accent: Color,
+              onClick: () -> Unit,
+              modifier: Modifier
+          ) {
+              Card(
+                  onClick = onClick,
+                  modifier = modifier,
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+              ) {
+                  Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                      Box(
+                          modifier = Modifier
+                              .size(44.dp)
+                              .clip(CircleShape)
+                              .background(accent.copy(alpha = 0.2f)),
+                          contentAlignment = Alignment.Center
+                      ) {
+                          Icon(icon, contentDescription = null, tint = accent)
+                      }
+                      Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                      Text(
+                          subtitle,
+                          style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant
+                      )
+                  }
+              }
+          }
+
+          /** A round picture with the first letter of a name. */
+          @Composable
+          fun Avatar(name: String, size: Dp = 44.dp) {
+              Box(
+                  modifier = Modifier
+                      .size(size)
+                      .clip(CircleShape)
+                      .background(AvatarGradient),
+                  contentAlignment = Alignment.Center
+              ) {
+                  Text(
+                      name.trim().take(1).uppercase().ifEmpty { "?" },
+                      color = Color.White,
+                      fontWeight = FontWeight.Bold,
+                      style = MaterialTheme.typography.titleMedium
+                  )
+              }
+          }
+
+          @Composable
+          fun PlaceholderScreen(title: String, subtitle: String) {
+              Column(
+                  modifier = Modifier.fillMaxSize().padding(24.dp),
+                  verticalArrangement = Arrangement.Center,
+                  horizontalAlignment = Alignment.CenterHorizontally
+              ) {
+                  Text(
+                      title,
+                      style = MaterialTheme.typography.headlineMedium,
+                      color = MaterialTheme.colorScheme.primary
+                  )
+                  Text(subtitle, modifier = Modifier.padding(top = 8.dp))
+              }
+          }
+          APYAAR_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/apyaar/app/Theme.kt')"
+          cat > 'app/src/main/java/com/apyaar/app/Theme.kt' <<'APYAAR_EOF'
+          package com.apyaar.app
+
+          import androidx.compose.foundation.isSystemInDarkTheme
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.Shapes
+          import androidx.compose.material3.darkColorScheme
+          import androidx.compose.material3.lightColorScheme
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.unit.dp
+
+          // APYAAR colours: violet and blue for watching, pink for nudges, amber and teal for games.
+          val ApyaarViolet = Color(0xFF7C5CFF)
+          val ApyaarBlue = Color(0xFF3D8BFF)
+          val ApyaarPink = Color(0xFFFF5C9D)
+          val ApyaarAmber = Color(0xFFFFB020)
+          val ApyaarTeal = Color(0xFF19C3A6)
+
+          val HeroGradient = Brush.linearGradient(listOf(Color(0xFF6A47F5), Color(0xFF2D6FE0)))
+          val AvatarGradient = Brush.linearGradient(listOf(ApyaarViolet, ApyaarPink))
+
+          private val DarkColors = darkColorScheme(
+              primary = Color(0xFFB7A4FF),
+              onPrimary = Color(0xFF1E0F5C),
+              primaryContainer = Color(0xFF3B2A7A),
+              onPrimaryContainer = Color(0xFFE6DEFF),
+              secondary = Color(0xFF8CBBFF),
+              onSecondary = Color(0xFF00305F),
+              secondaryContainer = Color(0xFF1C3D68),
+              onSecondaryContainer = Color(0xFFD6E6FF),
+              tertiary = Color(0xFFFF8FBF),
+              onTertiary = Color(0xFF5B0030),
+              tertiaryContainer = Color(0xFF6E1A48),
+              onTertiaryContainer = Color(0xFFFFD9E8),
+              background = Color(0xFF0F0C1D),
+              onBackground = Color(0xFFEAE6FA),
+              surface = Color(0xFF171330),
+              onSurface = Color(0xFFEAE6FA),
+              surfaceVariant = Color(0xFF241E45),
+              onSurfaceVariant = Color(0xFFC9C3E6),
+              outline = Color(0xFF8E88B3),
+              surfaceDim = Color(0xFF0F0C1D),
+              surfaceBright = Color(0xFF30295A),
+              surfaceContainerLowest = Color(0xFF0B0917),
+              surfaceContainerLow = Color(0xFF141029),
+              surfaceContainer = Color(0xFF1A1536),
+              surfaceContainerHigh = Color(0xFF221C44),
+              surfaceContainerHighest = Color(0xFF2B2452)
+          )
+
+          private val LightColors = lightColorScheme(
+              primary = Color(0xFF6A47F5),
+              onPrimary = Color(0xFFFFFFFF),
+              primaryContainer = Color(0xFFE6DEFF),
+              onPrimaryContainer = Color(0xFF22005D),
+              secondary = Color(0xFF2D6FE0),
+              onSecondary = Color(0xFFFFFFFF),
+              secondaryContainer = Color(0xFFD8E6FF),
+              onSecondaryContainer = Color(0xFF00214A),
+              tertiary = Color(0xFFD6336F),
+              onTertiary = Color(0xFFFFFFFF),
+              tertiaryContainer = Color(0xFFFFD9E6),
+              onTertiaryContainer = Color(0xFF3E001D),
+              background = Color(0xFFF8F6FF),
+              onBackground = Color(0xFF1B1730),
+              surface = Color(0xFFFFFFFF),
+              onSurface = Color(0xFF1B1730),
+              surfaceVariant = Color(0xFFEDE8FF),
+              onSurfaceVariant = Color(0xFF49446A),
+              outline = Color(0xFF7A74A0),
+              surfaceDim = Color(0xFFDDD6F2),
+              surfaceBright = Color(0xFFFFFFFF),
+              surfaceContainerLowest = Color(0xFFFFFFFF),
+              surfaceContainerLow = Color(0xFFF6F2FF),
+              surfaceContainer = Color(0xFFF0EBFF),
+              surfaceContainerHigh = Color(0xFFE9E3FF),
+              surfaceContainerHighest = Color(0xFFE2DBFF)
+          )
+
+          private val ApyaarShapes = Shapes(
+              small = RoundedCornerShape(12.dp),
+              medium = RoundedCornerShape(20.dp),
+              large = RoundedCornerShape(28.dp)
+          )
+
+          @Composable
+          fun ApyaarTheme(
+              darkTheme: Boolean = isSystemInDarkTheme(),
+              content: @Composable () -> Unit
+          ) {
+              MaterialTheme(
+                  colorScheme = if (darkTheme) DarkColors else LightColors,
+                  shapes = ApyaarShapes,
+                  content = content
+              )
+          }
+          APYAAR_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/apyaar/app/WatchScreen.kt')"
+          cat > 'app/src/main/java/com/apyaar/app/WatchScreen.kt' <<'APYAAR_EOF'
+          package com.apyaar.app
+
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.width
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.Cast
+          import androidx.compose.material.icons.filled.Groups
+          import androidx.compose.material3.Button
+          import androidx.compose.material3.Card
+          import androidx.compose.material3.CardDefaults
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedButton
+          import androidx.compose.material3.Surface
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+
+          @Composable
+          fun WatchScreen(onCast: () -> Unit) {
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(14.dp)
+              ) {
+                  Text(
+                      "Watch",
+                      style = MaterialTheme.typography.headlineMedium,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.primary
+                  )
+
+                  Card(
+                      modifier = Modifier.fillMaxWidth(),
+                      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                  ) {
+                      Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              Icon(Icons.Filled.Groups, contentDescription = null, tint = ApyaarViolet)
+                              Spacer(Modifier.width(10.dp))
+                              Text(
+                                  "Watch with friends",
+                                  style = MaterialTheme.typography.titleLarge,
+                                  fontWeight = FontWeight.Bold,
+                                  modifier = Modifier.weight(1f)
+                              )
+                              Surface(
+                                  shape = RoundedCornerShape(50),
+                                  color = MaterialTheme.colorScheme.tertiaryContainer
+                              ) {
+                                  Text(
+                                      "Coming soon",
+                                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                      style = MaterialTheme.typography.labelMedium,
+                                      color = MaterialTheme.colorScheme.onTertiaryContainer
+                                  )
+                              }
+                          }
+                          Text(
+                              "Everyone plays their own copy of the same video, and APYAAR keeps you all at " +
+                                  "the same moment. Pause, play and seek together, and chat while you watch.",
+                              style = MaterialTheme.typography.bodyMedium
+                          )
+                          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                              Button(onClick = {}, enabled = false) { Text("Create room") }
+                              OutlinedButton(onClick = {}, enabled = false) { Text("Join with code") }
+                          }
+                          Text(
+                              "This is the next big feature we are building.",
+                              style = MaterialTheme.typography.bodySmall,
+                              color = MaterialTheme.colorScheme.onSurfaceVariant
+                          )
+                      }
+                  }
+
+                  Card(
+                      modifier = Modifier.fillMaxWidth(),
+                      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                  ) {
+                      Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              Icon(Icons.Filled.Cast, contentDescription = null, tint = ApyaarBlue)
+                              Spacer(Modifier.width(10.dp))
+                              Text(
+                                  "Cast to your TV",
+                                  style = MaterialTheme.typography.titleLarge,
+                                  fontWeight = FontWeight.Bold
+                              )
+                          }
+                          Text(
+                              "Play a video from this phone on your TV. Keep both on the same Wi-Fi. " +
+                                  "Casting keeps going when you leave the app. You can also tap the cast icon " +
+                                  "at the top of any screen.",
+                              style = MaterialTheme.typography.bodyMedium
+                          )
+                          Button(onClick = onCast) { Text("Choose a TV") }
+                      }
+                  }
+              }
+          }
+          APYAAR_EOF
+          echo "update 3: new look, top icons, profile" > .apyaar-update-3
+          git config user.name "apyaar-bot"
+          git config user.email "apyaar-bot@users.noreply.github.com"
+          git add -A
+          git commit -m "Update 3: new colours, cast and nudge icons at the top, profile"
+          git push
+          # Stop the build that started on the old files, then start one on the new files.
+          gh run list --workflow apyaar-app.yml --commit "$GITHUB_SHA" --json databaseId --jq '.[].databaseId' \
+            | xargs -r -n1 gh run cancel || true
+          gh workflow run apyaar-app.yml --ref main
+          echo "The app build has been started. Watch it in the Actions tab."
