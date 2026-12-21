@@ -29,6 +29,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -80,6 +85,18 @@ fun ApyaarApp() {
     val gameVm: GameViewModel = viewModel()
     var showCast by remember { mutableStateOf(false) }
     var showNudge by remember { mutableStateOf(false) }
+    // True while the watch room is in full screen: the app's own bars are hidden then.
+    var immersive by remember { mutableStateOf(false) }
+    val snackbarHost = remember { SnackbarHostState() }
+    val haptics = LocalHapticFeedback.current
+    // The top heart reports problems (no partner, not delivered) in a small bar.
+    val heartNotice = nudgeVm.heartNotice
+    LaunchedEffect(heartNotice?.id) {
+        if (heartNotice != null) {
+            snackbarHost.currentSnackbarData?.dismiss()
+            snackbarHost.showSnackbar(heartNotice.text)
+        }
+    }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -125,8 +142,9 @@ fun ApyaarApp() {
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHost) },
         topBar = {
-            TopAppBar(
+            if (!immersive) TopAppBar(
                 title = {
                     Text("APYAAR", fontWeight = FontWeight.Bold)
                 },
@@ -135,11 +153,17 @@ fun ApyaarApp() {
                     titleContentColor = MaterialTheme.colorScheme.primary
                 ),
                 actions = {
-                    IconButton(onClick = { showNudge = true }) {
+                    // The heart sends a heartbeat vibration to your partner at once. The full message
+                    // composer is still in the Nudge tab (and the "Send a nudge" tile on Home).
+                    IconButton(onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        nudgeVm.sendHeartbeat()
+                    }) {
                         Icon(
                             Icons.Filled.Favorite,
-                            contentDescription = "Send a nudge",
-                            tint = MaterialTheme.colorScheme.tertiary
+                            contentDescription = "Send a heartbeat to your partner",
+                            tint = if (nudgeVm.heartSending) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                            else MaterialTheme.colorScheme.tertiary
                         )
                     }
                     IconButton(onClick = { showCast = true }) {
@@ -153,7 +177,7 @@ fun ApyaarApp() {
             )
         },
         bottomBar = {
-            NavigationBar {
+            if (!immersive) NavigationBar {
                 Destination.entries.forEach { dest ->
                     NavigationBarItem(
                         selected = currentRoute == dest.route,
@@ -165,10 +189,11 @@ fun ApyaarApp() {
             }
         }
     ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
         NavHost(
             navController = navController,
             startDestination = Destination.HOME.route,
-            modifier = Modifier.padding(padding)
+            modifier = Modifier.fillMaxSize()
         ) {
             composable(Destination.HOME.route) {
                 HomeScreen(
@@ -194,7 +219,8 @@ fun ApyaarApp() {
                 WatchTogetherScreen(
                     partnerId = partnerId,
                     partnerName = partnerName,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    onImmersiveChange = { immersive = it }
                 )
             }
             composable(Destination.NUDGE.route) { NudgeScreen(nudgeVm) }
@@ -202,6 +228,9 @@ fun ApyaarApp() {
             composable(Destination.PROFILE.route) {
                 ProfileScreen(nudgeVm, onOpenNudgeTab = { goTo(Destination.NUDGE.route) })
             }
+        }
+        // A heart that beats when a heartbeat was really delivered. It does not catch touches.
+        HeartBurst(nudgeVm.heartPulse)
         }
     }
 

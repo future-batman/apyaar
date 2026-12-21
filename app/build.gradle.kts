@@ -17,8 +17,8 @@ android {
         applicationId = "com.apyaar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.1"
+        versionCode = 7
+        versionName = "0.7.0"
         buildConfigField("String", "SERVER_URL", "\"https://apyaar-server.paraskamboj3813.workers.dev\"")
     }
 
@@ -39,6 +39,9 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -57,4 +60,7 @@ dependencies {
     // Video player for Watch together (plays the file you downloaded)
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
+
+    // YouTube plays in the system WebView (no extra library). Tests only:
+    testImplementation("junit:junit:4.13.2")
 }

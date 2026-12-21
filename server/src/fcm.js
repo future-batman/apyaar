@@ -55,8 +55,10 @@ async function getAccessToken(sa) {
 }
 
 // Returns { ok, gone, reason }. gone = true means the phone's token is no longer valid.
-export async function sendFcm(env, deviceToken, data) {
-  if (env.FCM_DRY_RUN === "1") return { ok: true, dry: true };
+// opts.ttlSec: how long Firebase keeps the message for a phone that is off (default one day).
+export async function sendFcm(env, deviceToken, data, opts = {}) {
+  const ttl = Math.max(1, Math.min(Math.round(Number(opts.ttlSec)) || 86400, 86400));
+  if (env.FCM_DRY_RUN === "1") return { ok: true, dry: true, ttl, data };
   if (!env.FIREBASE_SERVICE_ACCOUNT) return { ok: false, reason: "server_not_configured" };
   try {
     const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT);
@@ -67,7 +69,7 @@ export async function sendFcm(env, deviceToken, data) {
         method: "POST",
         headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
         body: JSON.stringify({
-          message: { token: deviceToken, data, android: { priority: "HIGH", ttl: "86400s" } },
+          message: { token: deviceToken, data, android: { priority: "HIGH", ttl: ttl + "s" } },
         }),
       });
     if (res.ok) return { ok: true };

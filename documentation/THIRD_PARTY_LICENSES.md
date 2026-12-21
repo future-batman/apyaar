@@ -28,3 +28,9 @@ JUnit 4 (EPL-1.0) and org.json. Confirm the org.json licence before any release.
 ## To confirm
 - The `castcore` casting module: the owner should confirm where it came from (it mentions an earlier "VidCast" project) and that its licence allows use here.
 - App icon, fonts and sounds: none added yet (the app uses Android's default icon).
+
+## YouTube
+Watch Together plays YouTube videos with YouTube's own IFrame Player API inside the system WebView, and asks
+YouTube's public oEmbed endpoint whether a video can be embedded. Use is subject to the YouTube API Services
+Terms of Service (https://developers.google.com/youtube/terms/api-services-terms-of-service) and the YouTube
+Terms of Service. APYAAR does not download, record or modify YouTube content, and does not remove ads.

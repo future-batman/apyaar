@@ -21,7 +21,7 @@ class ApyaarMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
         when (data["type"]) {
-            "nudge" -> Notifier.show(
+            "nudge" -> if (isNewNudge(data)) Notifier.show(
                 this,
                 data["fromName"] ?: "Your partner",
                 data["message"] ?: "Nudge",
@@ -63,6 +63,16 @@ class ApyaarMessagingService : FirebaseMessagingService() {
                 longArrayOf(0, 200, 100, 200)
             )
         }
+    }
+
+    /** False when this exact nudge was already handled (Firebase delivered it twice). */
+    private fun isNewNudge(data: Map<String, String>): Boolean {
+        val key = (data["nid"] ?: "").ifEmpty { (data["fromId"] ?: "") + "@" + (data["ts"] ?: "") }
+        val prefs = getSharedPreferences("nudge_dedupe", MODE_PRIVATE)
+        val seen = prefs.getString("recent", "").orEmpty().split("|").filter { it.isNotEmpty() }
+        val (isNew, remembered) = NudgeDedupe.check(seen, key)
+        if (isNew) prefs.edit().putString("recent", remembered.joinToString("|")).apply()
+        return isNew
     }
 
     private fun parseVibration(text: String?): LongArray {

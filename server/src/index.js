@@ -6,6 +6,8 @@ import { sendFcm } from "./fcm.js";
 import { GAMES } from "./games/engine.js";
 import * as Room from "./games/room.js";
 import * as Watch from "./watch.js";
+import * as Chat from "./chat.js";
+import { parseYouTubeInput, lookupYouTube } from "./youtube.js";
 
 export default {
   async fetch(request, env) {
@@ -17,6 +19,8 @@ export default {
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_TTL_SEC = 24 * 3600;
 const DEFAULT_VIBRATION = "0,300,150,300";
+const HEARTBEAT_VIBRATION = "0,120,100,120,500,120,100,120";
+const HEARTBEAT_MESSAGE = "\u{1F493} Heartbeat";
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -78,6 +82,11 @@ export class Hub extends DurableObject {
       CREATE INDEX IF NOT EXISTS games_guest ON games (guest_id, updated_at);
       CREATE TABLE IF NOT EXISTS watch_rooms (
         room_key TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS watch_chat (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, room_key TEXT NOT NULL, from_id TEXT NOT NULL,
+        client_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS watch_chat_room ON watch_chat (room_key, id);
+      CREATE UNIQUE INDEX IF NOT EXISTS watch_chat_once ON watch_chat (room_key, from_id, client_id);
       CREATE TABLE IF NOT EXISTS rate (
         key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);
     `);
@@ -160,6 +169,9 @@ export class Hub extends DurableObject {
         case "GET /game/list": return this.gameList(me);
         case "GET /watch/state": return this.watchState(me, url);
         case "POST /watch/event": return this.watchEvent(me, body);
+        case "GET /watch/queue": return this.watchQueue(me, url);
+        case "GET /watch/chat": return this.watchChatGet(me, url);
+        case "POST /watch/chat": return this.watchChatPost(me, body);
         case "DELETE /me": return this.deleteMe(me);
         default: return fail(404, "Not found");
       }
@@ -251,6 +263,7 @@ export class Hub extends DurableObject {
     this.run("DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)",
       me.id, fid, fid, me.id);
     this.run("DELETE FROM watch_rooms WHERE room_key = ?", Watch.keyFor(me.id, fid));
+    this.run("DELETE FROM watch_chat WHERE room_key = ?", Watch.keyFor(me.id, fid));
     return json({ ok: true });
   }
 
@@ -262,6 +275,7 @@ export class Hub extends DurableObject {
     this.run("DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)",
       me.id, uid, uid, me.id);
     this.run("DELETE FROM watch_rooms WHERE room_key = ?", Watch.keyFor(me.id, uid));
+    this.run("DELETE FROM watch_chat WHERE room_key = ?", Watch.keyFor(me.id, uid));
     return json({ ok: true });
   }
 
@@ -271,15 +285,22 @@ export class Hub extends DurableObject {
   }
 
   async nudge(me, body) {
-    if (!this.allow("nudge:" + me.id, 600, 20)) return fail(429, "Slow down - too many nudges. Try again in a few minutes.");
+    // kind "heartbeat" is the heart button at the top of the app: no message to write, its own
+    // (stricter, shorter) limit, and the phone only keeps it for a few minutes if it is switched off.
+    const isHeartbeat = body.kind === "heartbeat";
+    if (isHeartbeat) {
+      if (!this.allow("heart:" + me.id, 60, 12)) return fail(429, "Give your partner a moment to feel that one");
+    } else if (!this.allow("nudge:" + me.id, 600, 20)) {
+      return fail(429, "Slow down - too many nudges. Try again in a few minutes.");
+    }
     const toId = cleanText(body.toId, 32);
-    const message = cleanText(body.message, 100);
+    const message = cleanText(body.message, 100) || (isHeartbeat ? HEARTBEAT_MESSAGE : "");
     if (!message) return fail(400, "Please choose or write a message");
     const friend = this.first(
       `SELECT u.id, u.name, u.fcm_token FROM friends f JOIN users u ON u.id = f.friend_id
        WHERE f.user_id = ? AND f.friend_id = ?`, me.id, toId);
     if (!friend) return fail(403, "You can only nudge your partner");
-    let vibration = DEFAULT_VIBRATION;
+    let vibration = isHeartbeat ? HEARTBEAT_VIBRATION : DEFAULT_VIBRATION;
     if (Array.isArray(body.vibration) && body.vibration.length >= 1 && body.vibration.length <= 8) {
       const v = body.vibration.map((n) => Math.round(Number(n)));
       if (v.every((n) => Number.isFinite(n) && n >= 0 && n <= 2000)) vibration = v.join(",");
@@ -291,7 +312,8 @@ export class Hub extends DurableObject {
     if (!friend.fcm_token) return json({ ok: true, delivered: false, reason: "Your partner has not opened APYAAR with notifications on yet" });
     const r = await sendFcm(this.env, friend.fcm_token, {
       type: "nudge", fromId: me.id, fromName: me.name, message, vibration, ts: String(now),
-    });
+      nid: crypto.randomUUID().slice(0, 16), // lets the receiving phone ignore a repeat delivery
+    }, isHeartbeat ? { ttlSec: 600 } : {});
     if (r.gone) this.run("UPDATE users SET fcm_token = NULL WHERE id = ?", friend.id);
     return json({ ok: true, delivered: r.ok, reason: r.ok ? undefined : "Could not reach your partner's phone right now" });
   }
@@ -491,12 +513,23 @@ export class Hub extends DurableObject {
   }
   loadWatch(key, now) {
     const row = this.first("SELECT data FROM watch_rooms WHERE room_key = ?", key);
-    if (row) { try { return JSON.parse(row.data); } catch { /* start fresh below */ } }
+    if (row) { try { return Watch.normalize(JSON.parse(row.data)); } catch { /* start fresh below */ } }
     return Watch.newWatch(key, now);
   }
   saveWatch(w, now) {
     this.run("INSERT OR REPLACE INTO watch_rooms (room_key, updated_at, data) VALUES (?, ?, ?)",
       w.key, now, JSON.stringify(w));
+  }
+  chatLatest(key) {
+    const r = this.first("SELECT MAX(id) AS m FROM watch_chat WHERE room_key = ?", key);
+    return (r && r.m) || 0;
+  }
+  // A phone's copy of the queue is only re-sent when its queueVersion (?qv=) is out of date.
+  knownQueueVersion(url) {
+    const raw = url.searchParams.get("qv");
+    if (raw === null || raw === "") return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : undefined;
   }
 
   // Asked about once a second by each phone: "what is the room doing?" Also says "I am here".
@@ -504,30 +537,118 @@ export class Hub extends DurableObject {
     const partner = this.partnerFor(me, url.searchParams.get("partner"));
     if (!partner) return fail(403, "You can only watch with your partner");
     const now = Date.now();
-    const w = this.loadWatch(Watch.keyFor(me.id, partner.id), now);
+    const key = Watch.keyFor(me.id, partner.id);
+    const w = this.loadWatch(key, now);
     const changed = Watch.heartbeat(w, me.id, {
       fileName: url.searchParams.get("file"), fileSize: url.searchParams.get("size"),
     }, now);
     if (changed) this.saveWatch(w, now);
-    return json({ ok: true, ...Watch.view(w, me.id, partner.id, now) });
+    return json({
+      ok: true,
+      ...Watch.view(w, me.id, partner.id, now, { knownQueueVersion: this.knownQueueVersion(url) }),
+      chatLatest: this.chatLatest(key),
+    });
   }
 
-  watchEvent(me, body) {
-    if (!this.allow("wevent:" + me.id, 60, 90)) return fail(429, "Slow down a little");
-    const partner = this.partnerFor(me, body.partnerId);
+  watchQueue(me, url) {
+    const partner = this.partnerFor(me, url.searchParams.get("partner"));
     if (!partner) return fail(403, "You can only watch with your partner");
     const now = Date.now();
     const w = this.loadWatch(Watch.keyFor(me.id, partner.id), now);
-    const res = Watch.applyEvent(w, me.id, body, now);
+    const v = Watch.view(w, me.id, partner.id, now);
+    return json({ ok: true, queueVersion: v.queueVersion, queue: v.queue, upNext: v.upNext, autoplay: v.autoplay });
+  }
+
+  async watchEvent(me, body) {
+    if (!this.allow("wevent:" + me.id, 60, 90)) return fail(429, "Slow down a little");
+    const partner = this.partnerFor(me, body.partnerId);
+    if (!partner) return fail(403, "You can only watch with your partner");
+    const ev = { ...body };
+    // Never trust a title, link or thumbnail from the phone: for YouTube the server checks the
+    // link itself and asks YouTube whether the video can be embedded. This is done BEFORE the room
+    // is loaded, because waiting for the network lets another request change the room meanwhile.
+    delete ev.thumb;
+    const isYoutube = ev.type === "yt_play" || (ev.type === "queue_add" && ev.source === "youtube");
+    if (isYoutube) {
+      const id = parseYouTubeInput(ev.videoId || ev.url || "");
+      if (!id) return fail(400, "That is not a valid YouTube video link");
+      if (!this.allow("wlookup:" + me.id, 60, 20)) return fail(429, "Slow down a little");
+      const info = await lookupYouTube(id);
+      if (!info.ok && !info.unknown) return fail(422, info.reason);
+      ev.source = "youtube";
+      ev.videoId = id;
+      ev.title = info.ok ? info.title : "YouTube video";
+    } else if (ev.type !== "meta") {
+      delete ev.title;
+    }
+    const now = Date.now();
+    const w = this.loadWatch(Watch.keyFor(me.id, partner.id), now);
+    const res = Watch.applyEvent(w, me.id, ev, now);
     if (res.error) return fail(400, res.error);
-    this.saveWatch(w, now);
-    return json({ ok: true, ...Watch.view(w, me.id, partner.id, now) });
+    if (!res.noop) this.saveWatch(w, now);
+    return json({ ok: true, noop: res.noop === true, ...Watch.view(w, me.id, partner.id, now) });
+  }
+
+  // ---- Watch room chat ---------------------------------------------------------------
+  // Only the two partners can read or write. The sender is always the signed-in user, never
+  // something the phone claims. Every message carries a random clientId so a retry after a bad
+  // connection can never post it twice.
+
+  chatRows(rows, me) {
+    return rows.map((r) => ({
+      id: r.id, fromId: r.from_id, clientId: r.client_id, mine: r.from_id === me.id, text: r.text, createdAt: r.created_at,
+    }));
+  }
+
+  watchChatGet(me, url) {
+    const partner = this.partnerFor(me, url.searchParams.get("partner"));
+    if (!partner) return fail(403, "You can only chat with your partner");
+    const key = Watch.keyFor(me.id, partner.id);
+    const after = Math.max(0, Math.floor(Number(url.searchParams.get("after")) || 0));
+    let rows;
+    if (after > 0) {
+      rows = this.rows(
+        `SELECT id, from_id, client_id, text, created_at FROM watch_chat WHERE room_key = ? AND id > ?
+         ORDER BY id ASC LIMIT ?`, key, after, Chat.CHAT_PAGE_MAX);
+    } else {
+      rows = this.rows(
+        `SELECT id, from_id, client_id, text, created_at FROM watch_chat WHERE room_key = ?
+         ORDER BY id DESC LIMIT ?`, key, Chat.CHAT_FIRST_PAGE).reverse();
+    }
+    return json({ ok: true, messages: this.chatRows(rows, me), latestId: this.chatLatest(key) });
+  }
+
+  watchChatPost(me, body) {
+    if (!this.allow("wchat:" + me.id, 60, 40)) return fail(429, "You are sending messages too fast");
+    const partner = this.partnerFor(me, body.partnerId);
+    if (!partner) return fail(403, "You can only chat with your partner");
+    if (!Chat.validClientId(body.clientId)) return fail(400, "Invalid message");
+    const text = Chat.cleanChat(body.text);
+    if (!text) return fail(400, "Write a message first");
+    const key = Watch.keyFor(me.id, partner.id);
+    const before = this.first(
+      "SELECT id, from_id, client_id, text, created_at FROM watch_chat WHERE room_key = ? AND from_id = ? AND client_id = ?",
+      key, me.id, body.clientId);
+    if (before) return json({ ok: true, duplicate: true, message: this.chatRows([before], me)[0] });
+    const now = Date.now();
+    this.run("INSERT INTO watch_chat (room_key, from_id, client_id, text, created_at) VALUES (?, ?, ?, ?, ?)",
+      key, me.id, body.clientId, text, now);
+    const saved = this.first(
+      "SELECT id, from_id, client_id, text, created_at FROM watch_chat WHERE room_key = ? AND from_id = ? AND client_id = ?",
+      key, me.id, body.clientId);
+    // Keep the latest CHAT_KEEP messages for this room.
+    this.run(
+      `DELETE FROM watch_chat WHERE room_key = ? AND id <= COALESCE(
+         (SELECT id FROM watch_chat WHERE room_key = ? ORDER BY id DESC LIMIT 1 OFFSET ?), 0)`,
+      key, key, Chat.CHAT_KEEP);
+    return json({ ok: true, message: this.chatRows([saved], me)[0] });
   }
 
   deleteMe(me) {
     this.run("DELETE FROM games WHERE host_id = ? OR guest_id = ?", me.id, me.id);
     this.run("DELETE FROM presence WHERE user_id = ?", me.id);
     this.run("DELETE FROM watch_rooms WHERE room_key LIKE ?", "%" + me.id + "%");
+    this.run("DELETE FROM watch_chat WHERE room_key LIKE ?", "%" + me.id + "%");
     this.run("DELETE FROM friends WHERE user_id = ? OR friend_id = ?", me.id, me.id);
     this.run("DELETE FROM blocks WHERE user_id = ? OR blocked_id = ?", me.id, me.id);
     this.run("DELETE FROM pair_codes WHERE user_id = ?", me.id);

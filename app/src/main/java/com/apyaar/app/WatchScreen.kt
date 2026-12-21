@@ -67,14 +67,13 @@ fun WatchScreen(
                     )
                 }
                 Text(
-                    "You each play your own copy of the same downloaded video, and APYAAR keeps " +
-                        "you both at the same moment. Pause, play and seek together, wherever you are.",
+                    "Watch a downloaded video or a YouTube video at the same moment. Pause, play and " +
+                        "seek together, add videos to a shared queue, and chat while you watch.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
-                    "1. Both of you download the same video file.\n" +
-                        "2. Open the room below.\n" +
-                        "3. Both choose that same file. Then press play.",
+                    "YouTube: open the room, tap Add video, paste a link. Both phones play it.\n" +
+                        "Downloaded video: both of you choose the same file, then press play.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

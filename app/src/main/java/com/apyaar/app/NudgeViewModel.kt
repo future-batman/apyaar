@@ -27,6 +27,10 @@ val VIBRATION_PRESETS = listOf(
     VibrationPreset("Long buzz", listOf(0, 900))
 )
 
+/** Ignore a second tap on the heart that comes sooner than this. */
+const val HEART_COOLDOWN_MS = 2500L
+const val HEARTBEAT_MESSAGE = "\uD83D\uDC93 Heartbeat"
+
 val PRESET_MESSAGES = listOf(
     "LOVE YOU", "MISS YOU", "HUG", "KISS",
     "THINKING OF YOU", "CALL ME", "GOOD MORNING", "GOOD NIGHT"
@@ -47,6 +51,16 @@ class NudgeViewModel(app: Application) : AndroidViewModel(app) {
     var vibrationIndex by mutableStateOf(1)
     var busy by mutableStateOf(false)
     var status by mutableStateOf<String?>(null)
+
+    // ---- the heart button at the top of the app: an instant heartbeat, no message to write
+    /** True once the partner list has been fetched successfully at least once. */
+    var friendsLoaded by mutableStateOf(false)
+    var heartSending by mutableStateOf(false)
+    /** Goes up by one each time a heartbeat was really delivered; drives the heart animation. */
+    var heartPulse by mutableStateOf(0)
+    var heartNotice by mutableStateOf<HeartNotice?>(null)
+    private var lastHeartAt = 0L
+    private var heartNoticeCounter = 0L
 
     private fun auth(): String? = Session.authToken(context)
 
@@ -106,6 +120,7 @@ class NudgeViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             if (f.ok) {
+                friendsLoaded = true
                 friends = parseUsers(f.json.optJSONArray("friends"))
                 blocked = parseUsers(f.json.optJSONArray("blocked"))
                 if (selectedFriendId != null && friends.none { it.id == selectedFriendId }) {
@@ -142,6 +157,7 @@ class NudgeViewModel(app: Application) : AndroidViewModel(app) {
     private fun handleSignedOut() {
         Session.clear(context)
         registered = false
+        friendsLoaded = false
         friends = emptyList()
         blocked = emptyList()
         history = emptyList()
@@ -203,6 +219,63 @@ class NudgeViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (r.ok) refresh()
             busy = false
+        }
+    }
+
+    private fun heartTell(text: String, error: Boolean) {
+        heartNoticeCounter += 1
+        heartNotice = HeartNotice(heartNoticeCounter, text, error)
+    }
+
+    /**
+     * The top heart: send your partner a Heartbeat vibration right now. It reuses the Heartbeat
+     * preset and the normal /nudge delivery. Success is only reported when the server says the
+     * message was handed to the partner's phone.
+     */
+    fun sendHeartbeat() {
+        if (heartSending) return
+        val now = System.currentTimeMillis()
+        if (now - lastHeartAt < HEART_COOLDOWN_MS) return // a quick double tap is one heartbeat
+        val token = auth()
+        if (!registered || token == null) {
+            heartTell("Set up your profile in the Nudge tab first.", true)
+            return
+        }
+        if (!friendsLoaded) {
+            refresh()
+            heartTell("Checking for your partner. Tap the heart again in a moment.", true)
+            return
+        }
+        if (friends.isEmpty()) {
+            heartTell("Pair with your partner first. Open the Nudge tab to make a code.", true)
+            return
+        }
+        val target = HeartRouting.targetId(friends.map { it.id }, selectedFriendId)
+        if (target == null) {
+            heartTell("Choose which partner to send to in the Nudge tab first.", true)
+            return
+        }
+        lastHeartAt = now
+        heartSending = true
+        viewModelScope.launch {
+            val pattern = JSONArray()
+            VIBRATION_PRESETS.first { it.label == "Heartbeat" }.pattern.forEach { pattern.put(it) }
+            val body = JSONObject()
+                .put("toId", target)
+                .put("kind", "heartbeat")
+                .put("message", HEARTBEAT_MESSAGE)
+                .put("vibration", pattern)
+            val r = Api.call("POST", "/nudge", token, body)
+            when {
+                r.code == 401 -> handleSignedOut()
+                r.ok && r.json.optBoolean("delivered", false) -> heartPulse += 1
+                r.ok -> heartTell(
+                    r.json.optString("reason", "Your partner's phone could not be reached right now."), true
+                )
+                else -> heartTell(r.error, true)
+            }
+            if (r.ok) refresh()
+            heartSending = false
         }
     }
 

@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -38,6 +39,9 @@ object Notifier {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) {
+            // No permission to show a notification, so show none. A short buzz needs no such permission,
+            // and the phone's own vibration and Do Not Disturb settings still decide whether it is felt.
+            if (vibration != null) vibrate(context, vibration)
             return
         }
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -71,7 +75,17 @@ object Notifier {
                 @Suppress("DEPRECATION")
                 context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             }
-            vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            if (!vibrator.hasVibrator()) return
+            val effect = VibrationEffect.createWaveform(pattern, -1)
+            // Marked as a notification buzz, so the phone's notification-vibration and Do Not Disturb settings apply.
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(
+                effect,
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
         } catch (e: Exception) {
             // Vibrating is a bonus. Never crash because of it.
         }
