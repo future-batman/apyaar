@@ -89,6 +89,7 @@ class WatchTogetherViewModel(
     val myId: String = Session.userId(app).orEmpty()
 
     private val clock = ClockSync()
+    private var behindSinceAt = 0L // when this phone first fell a little behind the room (0 = not behind)
     private val _ui = MutableStateFlow(WatchUi())
     val ui: StateFlow<WatchUi> = _ui.asStateFlow()
 
@@ -568,9 +569,16 @@ class WatchTogetherViewModel(
         if (!fileMatches() || player.playbackState != Player.STATE_READY) return
         if (state.playing) {
             val expected = SyncMath.expectedPositionMs(state, clock.serverNow())
-            val sinceSeek = System.currentTimeMillis() - lastLocalSeekAt
-            when (val c = SyncMath.localCorrection(player.currentPosition, expected, adjusting, sinceSeek, seekLatencyMs)) {
+            val now = System.currentTimeMillis()
+            val sinceSeek = now - lastLocalSeekAt
+            // SyncPlay: being a little behind only counts after it has lasted a while.
+            if (expected - player.currentPosition > SyncMath.FASTFORWARD_BEHIND_MS) {
+                if (behindSinceAt == 0L) behindSinceAt = now
+            } else behindSinceAt = 0L
+            val behindFor = if (behindSinceAt == 0L) 0L else now - behindSinceAt
+            when (val c = SyncMath.localCorrection(player.currentPosition, expected, adjusting, sinceSeek, seekLatencyMs, behindFor)) {
                 is SyncMath.Correction.Seek -> {
+                    behindSinceAt = 0L
                     seekLocal(c.toMs, exact = false)
                     setSpeed(1f)
                 }
